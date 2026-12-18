@@ -1,0 +1,167 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using WinForge.KnowledgeBase;
+using Definitions = WinForge.KnowledgeBase.Catalog;
+
+namespace WinForge.Core;
+
+public sealed record Software(string Name, string Source, string Arguments, string Sha256, Help Help);
+
+public static partial class Provision
+{
+    private const string VcUrl = "https://github.com/abbodi1406/vcredist/releases/download/v0.107.0/VisualCppRedist_AIO_x86_x64.exe";
+    private const string DxUrl = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe";
+    private const string MsiArgs = "/qn /norestart";
+    private const string WingetPrefix = "winget:";
+
+    private static Software Remote(string title, string source, string args, string description, string benefit,
+        string risks, string hash = "")
+    {
+        bool managed = source.StartsWith(WingetPrefix, StringComparison.Ordinal);
+        string command = managed
+            ? "winget " + string.Join(' ', DownloadArgs(source, "<temporário>")) +
+              "\nO WinGet verifica o hash do manifesto. Se entregar MSI, o padrão muda para msiexec /i <arquivo> " + MsiArgs + "."
+            : source + "\nSHA-256 " + hash;
+        command += source == DxUrl
+            ? "\nExtração /Q /T:<pasta temporária> → DXSETUP.exe " + args
+            : "\nArgumentos padrão do EXE → " + args;
+        return new(title, source, args, hash, new(title, "Programas · Catálogo x64", description, benefit,
+            risks + " Inclua apenas se puder redistribuir o programa. O download ocorre na geração da mídia.",
+            source == VcUrl ? Risk.Advanced : Risk.Moderate, command));
+    }
+
+    public static IReadOnlyList<Software> Catalog { get; } = Array.AsReadOnly<Software>(
+    [
+        Remote("7-Zip", "winget:7zip.7zip", "/S",
+            "Compactador de arquivos com suporte a 7z, ZIP e extração de vários formatos, inclusive imagens WIM.",
+            "Facilita extrair ferramentas e transportar coleções de arquivos após instalar o Windows.",
+            "Adiciona integração ao Explorer. Mantenha o leitor atualizado antes de abrir arquivos de terceiros."),
+        Remote("VLC", "winget:VideoLAN.VLC", "/S",
+            "Reprodutor de áudio e vídeo que acompanha seus próprios decodificadores.",
+            "Permite reproduzir vários formatos sem instalar pacotes de codecs no sistema.",
+            "Em edições N, programas que dependem das APIs de mídia do Windows ainda precisam do Media Feature Pack."),
+        Remote("Brave", "winget:Brave.Brave", "--do-not-launch-chrome --system-level",
+            "Navegador baseado em Chromium com bloqueio integrado de rastreadores e atualização própria.",
+            "Disponibiliza um navegador adicional para todos os usuários.",
+            "Bloqueios podem interferir em logins e sites. O instalador pode registrar serviços e tarefas de atualização."),
+        Remote("Firefox", "winget:Mozilla.Firefox", "-ms",
+            "Navegador da Mozilla baseado no mecanismo Gecko.",
+            "Ajuda a testar páginas em um mecanismo diferente do Chromium e oferece opções de privacidade.",
+            "Pode instalar um serviço de manutenção. O idioma da versão entregue depende do catálogo e do computador de origem."),
+        Remote("Notepad++", "winget:Notepad++.Notepad++", "/S",
+            "Editor de texto para código, logs e arquivos de configuração, com realce de sintaxe.",
+            "Oferece busca em vários arquivos e edição avançada já na primeira sessão.",
+            "Plugins são executados pelo editor e devem ser avaliados à parte. A instalação pode alterar o menu do Explorer."),
+        Remote("Everything", "winget:voidtools.Everything", "/S",
+            "Indexa nomes de arquivos nos volumes locais, com suporte a consulta rápida da tabela NTFS.",
+            "Localiza caminhos por nome sem aguardar a indexação do conteúdo dos arquivos.",
+            "Pode instalar um serviço privilegiado e revelar nomes de arquivos de outros usuários. Revise quais volumes serão indexados."),
+        Remote("Visual C++ AIO", VcUrl, "/ai /gm2",
+            "Coletânea de terceiros do projeto abbodi1406/vcredist, versão 0.107.0, com redistribuíveis x86 e x64.",
+            "Pode resolver a falta de bibliotecas MSVCP e VCRUNTIME em aplicações de diferentes gerações.",
+            "O repacotamento pode remover versões prévias e instalar componentes legados. Para ambientes restritos prefira redistribuíveis oficiais locais.",
+            "1990EBB978D80B7A2ABDD76FA6562F5969E39B775DC4A846CA9398A354D27B6B"),
+        Remote(".NET Desktop Runtime 8", "winget:Microsoft.DotNet.DesktopRuntime.8", "/install /quiet /norestart",
+            "Inclui as bibliotecas para aplicativos WPF e Windows Forms x64 destinados ao .NET 8.",
+            "Permite iniciar aplicativos dependentes dessa versão sem baixar o SDK de desenvolvimento.",
+            "Confira o ciclo de suporte da versão 8. Aplicativos x86 e .NET Framework exigem outros componentes."),
+        Remote(".NET Desktop Runtime 10", "winget:Microsoft.DotNet.DesktopRuntime.10", "/install /quiet /norestart",
+            "Adiciona o runtime gráfico e o runtime base do .NET 10 para processos x64.",
+            "Atende aplicações de desktop modernas sem carregar o pacote completo de desenvolvimento.",
+            "O Windows de destino deve ser compatível. Aplicações que fixam outra versão principal podem precisar de outro runtime."),
+        Remote("DirectX • Junho de 2010", DxUrl, "/silent",
+            "Pacote offline da Microsoft com componentes legados como D3DX e XAudio, instalados em paralelo ao DirectX do sistema.",
+            "Atende jogos antigos que procuram DLLs específicas, inclusive sem acesso à internet no primeiro logon.",
+            "Requer espaço temporário para extrair os instaladores. Não atualiza o driver gráfico nem os recursos da GPU.",
+            "053F76DCBB28802E23341B6A787E3B0791C0FA5C8D4D011B1044172DBF89C73B")
+    ]);
+
+    private static bool Supported(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".exe" or ".msi" or ".msix" or ".bat" or ".ps1";
+
+    private static void RequireLocal(string source)
+    {
+        StudioSession.RequireExternalPath(source);
+        if (!Path.IsPathFullyQualified(source) || source[1] != ':' || source[2..].Contains(':') ||
+            !Supported(source) || !File.Exists(source) ||
+            File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+            throw new ArgumentException("Escolha um arquivo local existente .exe, .msi, .msix, .ps1 ou .bat, sem links.");
+    }
+
+    // Examina a assinatura textual do empacotador. Nunca inicia o instalador no computador de preparação.
+    internal static string Suggest(string name, byte[] header)
+    {
+        if (Path.GetExtension(name).Equals(".msi", StringComparison.OrdinalIgnoreCase)) return MsiArgs;
+        if (!Path.GetExtension(name).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return "";
+        string data = Encoding.ASCII.GetString(header).Replace("\0", "");
+        bool Has(string token) => data.Contains(token, StringComparison.OrdinalIgnoreCase);
+        if (Has("Inno Setup")) return "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-";
+        if (Has("Nullsoft") || Has("NSIS") || Regex.IsMatch(name, @"^(?:7z\d|vlc-|npp\.|Everything-)", RegexOptions.IgnoreCase))
+            return "/S";
+        if (Has("WixBundle") || Has(".wixburn") || Regex.IsMatch(name, @"^(vc_redist|windowsdesktop-runtime|dotnet-runtime)", RegexOptions.IgnoreCase))
+            return "/install /quiet /norestart";
+        if (name.StartsWith("Firefox Setup", StringComparison.OrdinalIgnoreCase)) return "-ms";
+        return "";
+    }
+
+    public static async Task<Software> LocalAsync(string path, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        RequireLocal(path);
+        path = Path.GetFullPath(path);
+        string name = Path.GetFileName(path);
+        await using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (file.Length == 0) throw new InvalidDataException("Arquivo de instalação vazio.");
+        byte[] header = new byte[(int)Math.Min(file.Length, 512 * 1024)];
+        await file.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+        file.Position = 0;
+        string hash = Convert.ToHexString(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+        string args = Suggest(name, header);
+        var (action, command, warning) = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".msi" => ("Instala um pacote do Windows Installer.", "msiexec.exe /i", "Verifique os pré-requisitos e arquivos CAB externos."),
+            ".msix" => ("Registra um pacote MSIX para o primeiro usuário.", "Add-AppxPackage -Path", "Exige assinatura confiável, dependências e execução no primeiro logon. Não aceita argumentos adicionais."),
+            ".bat" => ("Executa um script de lote no interpretador de comandos.", "cmd.exe /d /c", "Leia todo o script, incluindo os programas que ele chama. Confira se retorna um código de saída."),
+            ".ps1" => ("Executa um script em Windows PowerShell 5.1.", "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File", "Revise o script. Políticas de assinatura ou módulos ausentes podem impedir sua execução."),
+            _ => ("Inicia o executável local com os argumentos da fila.", "", args.Length == 0
+                ? "Instalador desconhecido. Obtenha os argumentos silenciosos do fornecedor para evitar bloqueio durante a instalação."
+                : "Os argumentos são uma estimativa pelo nome ou conteúdo. Confirme-os com o fornecedor.")
+        };
+        return new(name, path, args, hash, new(name, "Programas · Arquivo local",
+            action + " O WinForge copia somente o arquivo escolhido, com um nome numérico, sem executá-lo na preparação.",
+            "Permite preparar um ambiente offline e manter a versão selecionada. O hash será conferido novamente antes da instalação.",
+            warning + " O arquivo pode alterar todo o sistema. Verifique a origem e mantenha segredos fora dos argumentos.",
+            Risk.Advanced, $"{path}\nSHA-256 {hash}\n{command} <arquivo> {args}".Trim()));
+    }
+
+    public static void Validate(SetupOptions o, IReadOnlyList<Software> apps, IReadOnlyList<string> commands)
+    {
+        ValidateSetup(o);
+        if (commands.Any(c => c is not (Definitions.HibernateCommand or Definitions.PerformanceCommand)))
+            throw new ArgumentException("A fila contém um comando de energia fora do catálogo.");
+        foreach (var app in apps)
+        {
+            if (string.IsNullOrWhiteSpace(app.Source) || string.IsNullOrWhiteSpace(app.Name) || app.Name.Any(char.IsControl))
+                throw new ArgumentException("A fila contém um programa sem origem ou nome válido.");
+            var known = Catalog.SingleOrDefault(c => c.Source == app.Source);
+            if (known is null)
+            {
+                RequireLocal(app.Source);
+                if (!Regex.IsMatch(app.Sha256, @"\A[0-9A-Fa-f]{64}\z"))
+                    throw new ArgumentException($"Hash ausente ou inválido para {app.Name}.");
+            }
+            else if (known.Sha256 != app.Sha256 || known.Name != app.Name)
+                throw new ArgumentException("Referência de download diferente do catálogo integrado.");
+
+            bool batch = app.Source.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+            if (!Regex.IsMatch(app.Arguments, @"\A[\p{L}\p{N} _=+.:,()/\\""@\-]{0,2048}\z") ||
+                app.Arguments.Count(c => c == '"') % 2 != 0 || (batch && app.Arguments.IndexOfAny(['(', ')']) >= 0))
+                throw new ArgumentException($"Argumentos inválidos em {app.Name}. Remova operadores de shell, variáveis, quebras de linha e aspas sem par.");
+            if (app.Source.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) && (o.SetupComplete || app.Arguments.Length > 0))
+                throw new ArgumentException("Use o primeiro logon e deixe os argumentos vazios para MSIX.");
+            if (o.SetupComplete && app.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && app.Arguments.Length == 0)
+                throw new ArgumentException($"Informe argumentos silenciosos para {app.Name} antes de usar SetupComplete.");
+        }
+    }
+}

@@ -1,0 +1,94 @@
+[
+  {
+    "Name": "Recomendado / Limpo",
+    "Summary": "Mostra extensões, abre Este Computador e reduz sugestões no Iniciar, nas Configurações e no Explorador. Limita anúncios e a sincronização de cópias sem alterar serviços ou o Windows Update.",
+    "Ids": [
+      "ui-show-file-extensions",
+      "ui-open-this-pc",
+      "priv-disable-advertising-id",
+      "priv-disable-tailored-experiences",
+      "priv-silence-feedback",
+      "priv-disable-clipboard-sync",
+      "priv-hide-search-highlights",
+      "priv-hide-start-suggestions",
+      "priv-skip-welcome-experience",
+      "priv-hide-windows-tips",
+      "priv-hide-settings-suggestions",
+      "ui-hide-explorer-sync-ads"
+    ]
+  },
+  {
+    "Name": "Gamer / Baixa Latência",
+    "Summary": "Ativa o Modo de Jogo e reduz efeitos de janela. Desliga a aceleração do mouse, o Game DVR e a captura retrospectiva. Mantém os serviços do Xbox e do Game Pass. Compare a latência nos jogos de destino.",
+    "Ids": [
+      "ui-show-file-extensions",
+      "gaming-disable-mouse-acceleration",
+      "gaming-enable-game-mode",
+      "gaming-disable-game-dvr",
+      "perf-disable-taskbar-animations",
+      "perf-disable-window-animations",
+      "ui-disable-transparency",
+      "priv-hide-search-highlights",
+      "priv-silence-feedback",
+      "update-set-active-hours",
+      "gaming-disable-background-recording"
+    ]
+  },
+  {
+    "Name": "Workstation / Dev",
+    "Summary": "Habilita caminhos longos, mostra extensões e arquivos ocultos, isola o Explorador e desliga o gesto Aero Shake. Adia novas versões em 30 dias onde a política for aceita.",
+    "Ids": [
+      "ui-show-file-extensions",
+      "ui-show-hidden-files",
+      "ui-open-this-pc",
+      "ui-show-full-path",
+      "ui-isolate-explorer-windows",
+      "ui-enable-long-paths",
+      "ui-use-dark-theme",
+      "ui-expand-current-folder",
+      "ui-show-end-task",
+      "ui-disable-autoplay",
+      "update-defer-feature-upgrades",
+      "update-set-active-hours",
+      "ui-disable-aero-shake"
+    ]
+  },
+  {
+    "Name": "Ultra-Lite",
+    "Summary": "Remove os instaladores do OneDrive, limita a telemetria e desativa DiagTrack, indexação e hibernação. Pode comprometer busca no Outlook, cópias em nuvem e autonomia. Teste em máquina virtual.",
+    "Ids": [
+      "ui-show-file-extensions",
+      "ui-open-this-pc",
+      "priv-silence-feedback",
+      "priv-disable-advertising-id",
+      "priv-minimize-diagnostic-data",
+      "priv-disable-tailored-experiences",
+      "priv-disable-activity-history",
+      "priv-disable-consumer-experiences",
+      "priv-skip-welcome-experience",
+      "priv-hide-windows-tips",
+      "priv-disable-windows-spotlight",
+      "priv-disable-clipboard-sync",
+      "priv-disable-cloud-search",
+      "priv-hide-search-highlights",
+      "priv-hide-start-suggestions",
+      "priv-disable-legacy-copilot",
+      "priv-disable-recall-snapshots",
+      "priv-remove-onedrive",
+      "ui-disable-widgets",
+      "ui-hide-chat",
+      "ui-disable-transparency",
+      "ui-hide-task-view",
+      "ui-hide-thumbnails",
+      "perf-disable-window-animations",
+      "gaming-disable-game-dvr",
+      "power-disable-hibernation",
+      "service-diagtrack",
+      "service-wsearch",
+      "priv-hide-settings-suggestions",
+      "ui-hide-explorer-sync-ads",
+      "priv-disable-app-telemetry",
+      "gaming-disable-background-recording"
+    ]
+  }
+]

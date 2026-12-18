@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\WinForge.KnowledgeBase\WinForge.KnowledgeBase.csproj" />
+  </ItemGroup>
+</Project>

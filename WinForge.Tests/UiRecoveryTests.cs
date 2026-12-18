@@ -1,0 +1,119 @@
+using WinForge.Core;
+using WinForge.UI;
+
+namespace WinForge.Tests;
+
+public sealed class UiRecoveryTests
+{
+    private sealed class TestDialogs : Dialogs
+    {
+        public List<string> Errors { get; } = [];
+        public override void Alert(string text) => Errors.Add(text);
+    }
+
+    private readonly ConsoleModel log = new();
+    private readonly TestDialogs dialogs = new();
+    private StudioViewModel Model() => new(new StudioSession(log), dialogs, log);
+
+    [Fact]
+    public async Task BusyStateBlocksAllDiskCommandsAndCancellationIsConsumedOnce()
+    {
+        var model = Model();
+        Assert.True(model.Idle);
+        Assert.False(model.CanCancel);
+        Assert.False(model.CancelCommand.CanExecute(null));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int starts = 0;
+        var run = model.RunAsync("Teste", async token =>
+        {
+            using var registration = token.Register(() => cancelled.TrySetResult());
+            await release.Task;
+            token.ThrowIfCancellationRequested();
+        });
+        try
+        {
+            Assert.True(model.IsBusy);
+            Assert.False(model.Idle);
+            Assert.True(model.CanCancel);
+            Assert.True(model.CancelCommand.CanExecute(null));
+            Assert.False(model.InspectCommand.CanExecute(null));
+            Assert.False(model.ScanAppsCommand.CanExecute(null));
+            Assert.False(model.OpenCommand.CanExecute(null));
+            Assert.False(model.GenerateCommand.CanExecute("iso"));
+            Assert.False(model.SaveProfileCommand.CanExecute(null));
+            Assert.False(model.LoadProfileCommand.CanExecute(null));
+            Assert.False(model.SaveLogCommand.CanExecute(null));
+            Assert.False(model.LocalCommand.CanExecute(null));
+            Assert.False(model.RecoverOrphansCommand.CanExecute(null));
+            await model.RunAsync("Conflito", _ => { starts++; return Task.CompletedTask; });
+            Assert.Equal(0, starts);
+            model.CancelCommand.Execute(null);
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(model.CanCancel);
+            Assert.False(model.CancelCommand.CanExecute(null));
+            Assert.True(model.IsBusy);
+            Assert.False(model.RecoverOrphansCommand.CanExecute(null));
+            model.CancelCommand.Execute(null);
+        }
+        finally { release.TrySetResult(); await run; }
+        Assert.True(model.Idle);
+        Assert.True(model.RecoverOrphansCommand.CanExecute(null));
+        Assert.False(model.CanCancel);
+        Assert.Empty(dialogs.Errors);
+        Assert.Single(log.Snapshot(), line => line.Contains("Cancelando"));
+        await model.CloseAsync();
+    }
+
+    [Fact]
+    public async Task ClosingDuringWorkWaitsForCleanupAndRejectsFurtherRequests()
+    {
+        var model = Model();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var token = CancellationToken.None;
+        var run = model.RunAsync("Teste", ct => { token = ct; return release.Task; });
+        var closing = model.CloseAsync();
+        try
+        {
+            Assert.True(token.IsCancellationRequested);
+            Assert.Same(closing, model.CloseAsync());
+            Assert.False(closing.IsCompleted);
+            Assert.False(model.Idle);
+            Assert.False(model.CanCancel);
+        }
+        finally { release.TrySetResult(); }
+        await Task.WhenAll(run, closing).WaitAsync(TimeSpan.FromSeconds(5));
+        await model.RunAsync("Operação tardia", _ => throw new Exception("Acesso após fechar"));
+        Assert.False(model.OpenCommand.CanExecute(null));
+        Assert.Empty(dialogs.Errors);
+    }
+
+    [Fact]
+    public async Task FailurePreservesBothDiagnosticsAndUnlocksRecovery()
+    {
+        var model = Model();
+        await model.RunAsync("Teste", _ => throw new AggregateException("falha dupla",
+            new InvalidDataException("erro do ajuste"), new IOException("hive bloqueada")));
+        Assert.Single(dialogs.Errors);
+        Assert.Contains(log.Snapshot(), s => s.Contains("Detalhe da falha") && s.Contains("erro do ajuste"));
+        Assert.Contains(log.Snapshot(), s => s.Contains("Detalhe da falha") && s.Contains("hive bloqueada"));
+        Assert.True(model.Idle);
+        Assert.True(model.RecoverOrphansCommand.CanExecute(null));
+        model.Query = "montagens órfãs";
+        Assert.Contains(model.Results, row => row.Page == 0 && row.Help.Title == "Limpar Montagens Órfãs");
+        await model.CloseAsync();
+    }
+
+    [Fact]
+    public void DisplayAndExportRemainBoundedDuringLargeOutputs()
+    {
+        for (int i = 0; i < 1300; i++)
+            log.Report(new("Etapa", new string('A', 4096) + i));
+        Assert.Equal(600, log.Lines.Count);
+        string[] saved = log.Snapshot();
+        Assert.Contains("limite", saved[0]);
+        Assert.EndsWith("1299", saved[^1]);
+        Assert.InRange(saved.Sum(s => s.Length), 3_990_000, 4_001_000);
+    }
+}
+

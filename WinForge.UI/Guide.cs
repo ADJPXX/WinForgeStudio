@@ -1,0 +1,110 @@
+using WinForge.KnowledgeBase;
+
+namespace WinForge.UI;
+
+internal static class Guide
+{
+    public static readonly Help Recovery = new("Limpar Montagens Órfãs", "Recuperação",
+        "Verifica os diários do WinForge após falha, cancelamento ou fechamento inesperado. Tenta liberar primeiro as hives e depois as imagens de trabalho.",
+        "Permite repetir a recuperação sem reiniciar o computador. A origem e as seleções do projeto aberto são mantidas.",
+        "O descarte perde mudanças não salvas da cópia interrompida. Feche Explorador, terminais e editores que estejam usando a montagem. Identidades divergentes ou bloqueios persistentes preservam os arquivos.",
+        Risk.Moderate, "Jobs\\<GUID>\\active_mounts.json\nreg unload HKLM\\WinForge_<id>\ndism /Get-MountedImageInfo\n/Remount-Image se necessário\n/Unmount-Image /Discard\n/Cleanup-Mountpoints ou /Cleanup-Wim apenas para uma montagem inválida isolada.");
+
+    public static readonly Help Source = new("Mídia de origem", "Imagem do Windows",
+        "A ISO traz os arquivos de instalação e de inicialização. Um WIM ou ESD avulso contém as edições do Windows, sem o restante da mídia.",
+        "Trabalhe em uma cópia e mantenha a mídia original intacta. Abra uma ISO para criar outra ISO inicializável.",
+        "Use uma fonte oficial e confiável. Modificações invalidam a correspondência com o hash publicado pela Microsoft. O espaço temporário fica na unidade do sistema.",
+        Risk.Safe, "ISO → cópia temporária em NTFS\nsources\\install.wim ou install.esd\ndism /English /Get-ImageInfo /ImageFile:<arquivo>");
+
+    public static readonly Help Editions = new("Escolha das edições", "Imagem do Windows",
+        "A edição principal vira o índice 1 e recebe a personalização offline. Marque outras edições para incluí-las sem alterações internas.",
+        "Omitir índices que você não usa pode reduzir o tamanho final e evita instalar uma edição diferente por engano.",
+        "O XML e a pasta $OEM$ são comuns a toda a ISO. O particionamento automático instala o primeiro índice. Trocar de edição limpa o inventário.",
+        Risk.Moderate, "dism /Export-Image /SourceIndex:<índice> /DestinationImageFile:<cópia.wim>\n/Compress:max • WIM\n/Compress:recovery • ESD");
+
+    public static readonly Help Boot = new("Ambiente de instalação", "Windows PE",
+        "Este índice do boot.wim inicia a instalação. Em mídias oficiais, geralmente é o índice 2, identificado como Windows Setup.",
+        "Permite que o instalador encontre o disco ou a placa de rede antes de carregar o Windows.",
+        "Escolher o índice errado deixa o Setup sem o driver ou sem as chaves de compatibilidade. Confira o nome do índice.",
+        Risk.Moderate, @"sources\boot.wim → /Mount-Image /Index:<índice> → /Commit");
+
+    public static readonly Help Inventory = new("Aplicativos pré-instalados", "Apps da ISO",
+        "Ao abrir a mídia ou trocar a edição principal, o WinForge consulta os pacotes provisionados pelo DISM e procura o instalador do OneDrive. Use Ler recursos e pacotes para examinar os demais componentes do Windows.",
+        "A marcação indica remoção na próxima geração. A inspeção usa uma cópia temporária e descarta a montagem. Você pode guardar as escolhas em Salvar JSON.",
+        "Um manifesto sem confirmação do DISM aparece somente para leitura. Aplicativos baixados depois da instalação podem não constar na mídia. Recursos adicionais podem exigir uma fonte compatível.",
+        Risk.Safe, "dism /Image:<montagem> /Get-ProvisionedAppxPackages\nWindows\\System32 e SysWOW64\\OneDriveSetup.exe\nProgram Files\\WindowsApps\\<pacote>\\AppxManifest.xml\n/Get-Features • /Get-Capabilities • /Get-Packages");
+
+    public static readonly Help Payload = new("Origem dos arquivos de recursos", "Componentes",
+        "Uma pasta FoD ou SxS fornece arquivos ausentes para habilitar recursos opcionais e sob demanda. Clique novamente para voltar à seleção automática.",
+        "O DISM procura o conteúdo localmente, sem solicitar arquivos ao Windows Update.",
+        "A pasta deve corresponder à versão, ao idioma e à arquitetura da edição. Uma origem incompatível pode interromper a geração.",
+        Risk.Moderate, "dism /Image:<montagem> /Enable-Feature ou /Add-Capability\n/Source:<pasta> /LimitAccess");
+
+    public static readonly Help Packages = new("Liberar pacotes do sistema", "Proteção do projeto",
+        "Libera a seleção de pacotes CBS não bloqueados nesta sessão. Componentes essenciais identificados permanecem protegidos.",
+        "Permite retirar um pacote específico de uma imagem de laboratório após testar as dependências.",
+        "Pode impedir o boot, quebrar atualizações ou exigir reinstalação. A lista de proteção não conhece todas as dependências. Teste em VM.",
+        Risk.Advanced, "dism /Image:<montagem> /Remove-Package /PackageName:<identidade>\nA autorização não é gravada no JSON.");
+
+    public static readonly Help Tweaks = new("Ajustes offline", "Personalização",
+        "As opções gravam políticas da máquina ou preferências do perfil padrão. Quando necessário, um comando é agendado para o Windows instalado.",
+        "Os novos perfis herdam a configuração sem alterar o Windows deste computador.",
+        "Uma política de domínio ou uma atualização pode substituir o ajuste. Alguns valores dependem da edição e da versão do Windows.",
+        Risk.Moderate, @"reg load HKLM\WinForge_<id> <hive offline>" + "\nEscrita com tipo explícito\n" + @"reg unload HKLM\WinForge_<id>");
+
+    public static readonly Help Services = new("Inicialização de serviços", "Serviços do Windows",
+        "Ative uma linha para aplicar o modo indicado. Automático inicia com o sistema. Manual permite iniciar sob demanda. Desativado bloqueia a inicialização.",
+        "Defina o comportamento de cada serviço sem remover seus arquivos. Linhas desmarcadas preservam a configuração da imagem.",
+        "Um serviço desativado também pode bloquear outros que dependam dele. Um serviço ausente interrompe a gravação.",
+        Risk.Moderate, @"SYSTEM\ControlSet00N\Services\<serviço>\Start" + "\n2 • Automático\n3 • Manual\n4 • Desativado");
+
+    public static readonly Help Apps = new("Fila de programas", "Aplicativos",
+        "Arquivos locais e downloads escolhidos serão incorporados à mídia. O executor espera a conclusão de cada item antes de iniciar o próximo.",
+        "Arraste os itens para definir a ordem. Coloque bibliotecas e dependências antes de seus consumidores. Revise os argumentos detectados.",
+        "Os pacotes podem executar com privilégios elevados no sistema de destino. Confira o fornecedor, o hash, a licença e os argumentos. Evite segredos nas flags.",
+        Risk.Advanced, @"sources\$OEM$\$1\Setup\Apps\" + "\nSetupComplete.cmd ou FirstLogonCommands");
+
+    public static readonly Help Setup = new("Respostas de instalação", "Automação",
+        "O arquivo autounattend.xml fornece respostas para etapas do Windows Setup. Campos em branco mantêm o comportamento interativo.",
+        "A prévia exibe as seções geradas à medida que você configura a instalação. A senha fica mascarada na prévia.",
+        "A mídia pode conter a senha em texto legível. Use credenciais temporárias e mantenha a ISO protegida. Valide no Windows SIM e em VM.",
+        Risk.Advanced, "autounattend.xml na raiz da ISO\nwindowsPE → specialize → oobeSystem");
+
+    public static readonly Help Drivers = new("Adicionar drivers INF", "Integrações",
+        "O DISM pesquisa recursivamente arquivos INF na pasta. Escolha Setup para o ambiente de instalação ou Windows para a edição principal.",
+        "Drivers de armazenamento permitem que o Setup encontre o SSD. Drivers de rede podem disponibilizar a conexão durante o primeiro uso.",
+        "Use pacotes assinados e compatíveis com a arquitetura. Um driver inadequado pode impedir a inicialização. Evite incluir coleções inteiras no boot.wim.",
+        Risk.Moderate, "dism /Image:<montagem> /Add-Driver /Driver:<pasta> /Recurse");
+
+    public static readonly Help Updates = new("Integrar atualização", "Integrações",
+        "Um pacote MSU ou CAB é integrado à edição principal antes dos ajustes. Os arquivos seguem a ordem em que foram adicionados.",
+        "Reduz o volume de atualizações a baixar depois da instalação e pode atender pré-requisitos de componentes.",
+        "Confira versão, idioma, arquitetura e atualizações de pré-requisito. Não misture pacotes de versões diferentes. Reinicializações pendentes podem limitar o DISM.",
+        Risk.Moderate, "dism /Image:<montagem> /Add-Package /PackagePath:<arquivo>");
+
+    public static readonly Help Presets = new("Perfis de personalização", "Perfis",
+        "Um preset substitui ajustes e serviços. Salvar JSON guarda também as edições, remoções de aplicativos, fila, opções de instalação, componentes, drivers, atualizações e opções de saída.",
+        "Compare o conjunto de mudanças antes de aplicar. Reutilize sua seleção sem gravar a senha, a autorização de pacotes ou a confirmação de apagamento.",
+        "Um perfil pode referenciar executáveis e scripts. Carregue apenas JSON confiável. Caminhos e argumentos são salvos em texto claro.",
+        Risk.Moderate, "JSON • versão 2, com leitura da versão 1\nEdições por nome e arquitetura. Identidades Appx conferidas na imagem atual.\nOs arquivos locais ficam fora do JSON. Escolha a mídia e o destino a cada sessão.");
+
+    public static readonly Help Esd = new("Compressão ESD", "Construção",
+        "Converte o WIM editado para install.esd com compressão de recuperação ao preparar a ISO.",
+        "Em geral produz uma mídia menor. A opção desmarcada mantém install.wim e facilita a manutenção posterior.",
+        "Exige mais CPU e espaço temporário. Para editar novamente será necessário exportar para WIM. O tamanho final pode ultrapassar o limite do FAT32.",
+        Risk.Safe, @"dism /Export-Image /DestinationImageFile:sources\install.esd /Compress:recovery");
+
+    public static readonly Help NoPrompt = new("UEFI sem confirmação", "Construção",
+        "Seleciona a imagem EFI que inicia o instalador sem pedir para pressionar uma tecla. A entrada de BIOS continua presente.",
+        "Permite iniciar automaticamente uma instalação controlada em máquinas UEFI ou ambientes de teste.",
+        "Pode reiniciar a instalação em loop se a mídia continuar em primeiro lugar. Não combine com apagamento automático do disco.",
+        Risk.Advanced, @"efi\microsoft\boot\efisys_noprompt.bin" + "\nBIOS → boot\\etfsboot.com");
+
+    public static readonly Help Build = new("Gerar mídia de instalação", "Construção",
+        "O WinForge prepara as cópias, aplica a seleção, finaliza as montagens e usa o oscdimg do Windows ADK para criar uma ISO com entradas BIOS e UEFI.",
+        "O SHA-256 ajuda a conferir a integridade da cópia gerada. Para guardar só as edições, exporte um WIM ou ESD avulso.",
+        "A mídia perde a identidade da ISO oficial. Teste primeiro em uma VM descartável. O hash identifica o arquivo, sem atestar compatibilidade.",
+        Risk.Moderate, "oscdimg.exe • catálogo de boot BIOS + EFI\nSHA-256 da ISO final");
+
+    public static readonly Help[] Sections = [Source, Inventory, Tweaks, Services, Apps, Setup, Drivers, Presets, Build];
+}

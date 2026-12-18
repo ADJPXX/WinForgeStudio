@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../WinForge.Core/ProcessRunner.cs" Link="ProcessRunner.cs" />
+    <Compile Include="../../WinForge.Core/Win32JobObject.cs" Link="Win32JobObject.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,76 @@
+# Relatório de validação do WinForge Studio
+
+## Resultado da compilação e dos testes
+
+A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. A execução pelo VSTest usou o runtime .NET 10.0.15. A publicação autossuficiente inclui o .NET 8. A suíte passou tanto no VSTest quanto em execução adicional pelo xUnit no .NET 8.0.34. Em cada execução houve **768 testes aprovados, nenhuma falha e nenhum teste ignorado**. A compilação da solução foi concluída sem erros ou avisos. Veja o [relatório da auditoria](AUDITORIA.md) para os resultados de resiliência.
+
+| Conjunto | Testes | Escopo |
+| --- | ---: | --- |
+| CatalogTests | 245 | Fichas, operações de Registro, serviços, componentes e perfis |
+| MetadataTests | 245 | Contrato de cada ficha, distribuição, duplicatas, compatibilidade, busca, migração e exportação |
+| MediaTests | 36 | Argumentos e interpretação do DISM, proteções e mídia |
+| ImageAppsTests | 26 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
+| ImageWorkflowTests | 8 | Abertura, troca de edição, pesquisa, salvamento, restauração e revisão pelos comandos da interface |
+| ProfileReuseTests | 18 | Perfis antigos e atuais, gravação segura, arquivos ausentes ou alterados e correspondência entre mídias |
+| ProvisionTests | 30 | XML, argumentos de instalação e provisionamento |
+| SessionTests | 49 | Validação, sessões, recuperação e perfis |
+| ViewModelTests | 13 | Navegação inicial, catálogo sem imagem, pesquisa, seleções, XML e revisão |
+| ProcessRunnerTests | 10 | Processos reais, descendentes, falha de leitor, limites de saída e tempo |
+| MountProcessTests | 11 | Escopo dos auxiliares, pipes herdados, cancelamento, códigos de sucesso e erro |
+| OfflineRegistrySessionTests | 15 | Ordem de fechamento, tentativas de descarga, cancelamento e recuperação de hives |
+| WimMountManagerTests | 35 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
+| ResilienceTests | 23 | Semáforos, fechamento, arquivos em uso, pastas e propagação de erros |
+| UiRecoveryTests | 4 | Comandos WPF, cancelamento, fechamento e histórico limitado |
+
+Para reproduzir a execução, use `.\build.ps1` na pasta da solução. O resultado detalhado fica em `artifacts\tests\WinForge.trx`. O VSTest pode informar que usou uma pasta temporária para seus arquivos auxiliares. O relatório TRX é gravado no caminho indicado pelo script.
+
+## Interface adaptável
+
+O teste gráfico produziu 168 renderizações WPF com dados de exemplo, em processo isolado e sem abrir a janela de produção. Foram 21 estados em cada uma das oito áreas de conteúdo, de 634 × 501 a 2560 × 1400 unidades lógicas. A área de conteúdo exclui as bordas e a barra de título da janela. O tamanho mínimo da janela é de 650 × 540.
+
+O teste percorreu as nove seções, a pesquisa, o console e os estados com e sem imagem. Também abriu os detalhes do OneDrive, verificou que a seleção anterior foi mantida e conferiu o nome da edição no seletor. A coleta não registrou avisos de vinculação de dados. Confira a [tela inicial compacta](docs/compacta.png) e o [inspetor sobreposto](docs/inspetor.png).
+
+As renderizações verificam o conteúdo e a disposição dos controles. A interação com janelas nativas, a troca entre monitores com escalas diferentes e o fluxo completo de elevação do executável não foram exercitados nesse teste.
+
+## Aplicativos e perfis JSON
+
+Os testes usaram saídas representativas do DISM, árvores de diretórios temporárias, manifestos de exemplo e arquivos JSON gravados em disco. Uma sessão simulada de imagem permitiu abrir duas mídias com índices de Home, Pro e boot diferentes, comparar versões do Copilot, recuperar a remoção do OneDrive e conferir a solicitação enviada à construção. A recusa de uma alteração de versão preservou as escolhas anteriores. O WinForge também foi testado com um instalador alterado e com arquivos ausentes.
+
+As capturas de [Apps da ISO](docs/aplicativos.png) e [Perfis](docs/perfis.png) mostram a interface WPF renderizada com dados de exemplo. Nenhuma edição real do Windows foi usada como origem. Para validar em mídia real, confira o inventário antes de marcar aplicativos, salve o perfil, reabra a imagem em outra sessão e compare a revisão das seleções restauradas com a original.
+
+## Cobertura do catálogo
+
+- **233 fichas** com IDs em kebab-case, títulos distintos, explicações de efeito, benefício e risco, suporte declarado e ação técnica. Os testes rejeitam textos vazios, repetições, frases genéricas conhecidas e marcadores de omissão. Essas regras detectam problemas de preenchimento. A precisão técnica também exige revisão das fontes e validação no ambiente de destino.
+- **62 seguras, 99 moderadas e 72 avançadas**. A classificação informa o impacto potencial. A Microsoft Store, o componente de IA compartilhado e o WebView2 estão entre as identidades protegidas pelo motor.
+- **68 referências resolvidas** nos presets. São 12 no Recomendado, 11 no Gamer, 13 no Workstation e 32 no Ultra-Lite. Um mesmo ajuste pode pertencer a vários presets.
+- **Exportação** comparada campo a campo com as definições compiladas. O teste verifica a igualdade do documento JSON inteiro.
+- **Compatibilidade simulada** com as builds 19045, 22631, 26100 e 26200 nas fichas de Recall e WordPad. Os testes cobrem a indicação no inspetor. A interface WPF também foi renderizada fora da tela com dados de exemplo, nas nove páginas, em buscas e em largura reduzida. Veja a [busca de exemplo](docs/recall.png).
+
+## Conferência local em modo de leitura
+
+O script opcional [Test-CatalogHost.ps1](Test-CatalogHost.ps1) usa PowerShell 7.4 ou posterior. Ele compara endereços e identidades com dados do Windows em execução. Nenhuma configuração é gravada. O resultado abaixo depende do computador, da edição e da atualização instalada.
+
+| Origem local | Correspondências | Limites observados |
+| --- | ---: | --- |
+| Modelos de política ADMX | 47 de 48 valores | A política de remoção gerenciada do Edge Update não apareceu nos modelos locais. A comparação confere escopo, subchave e nome do valor. |
+| Serviços | 24 de 26 | O serviço Fax não foi encontrado. A leitura de TrkWks foi recusada. A verificação exige a chave do serviço e o tipo DWORD do valor Start. |
+| Metadados de recursos sob demanda | 25 de 28 | Não foram encontrados WordPad, Assistência Rápida legada e o pacote de componentes do shell do Windows 10. A comparação confere nome e versão e aceita um idioma disponível para identidades localizadas. |
+| Manifestos de pacotes CBS | 6 de 6 | A verificação inclui o nome da pilha de manutenção com revisão numérica. Encontrar um manifesto não comprova que o pacote pode ser removido. |
+
+```powershell
+$resultados = .\Test-CatalogHost.ps1
+$resultados | Group-Object Fonte, Encontrado | Select-Object Count, Name
+$resultados | Where-Object { $_.Encontrado -ne $true } | Format-Table -Wrap
+```
+
+`Encontrado` vale `True` quando houve correspondência, `False` quando não houve e fica vazio quando a leitura do serviço foi negada. A ausência local não invalida uma ficha de outra versão. O script não examina o provisionamento Appx, os recursos opcionais, as preferências pessoais ou a execução de comandos de energia. A conferência de Appx do usuário atual também não pôde ser realizada por restrição de acesso.
+
+## Recuperação em uma montagem real
+
+Em 17 de dezembro de 2026, uma cópia de inspeção de índice 1 permaneceu em `Needs Remount` após tentativas de recuperação. O log do DISM registrou `0x800706BA` nas consultas que seguiam a remontagem. A versão corrigida iniciou o servidor WIM, confirmou a disponibilidade e executou `/Unmount-Image /Discard` apenas para a pasta registrada. O servidor recebeu o pedido, concluiu a desmontagem e encerrou. A recuperação levou cerca de dois minutos. Depois de duas verificações do inventário, a pasta da sessão foi liberada. Não houve commit, limpeza global nem necessidade de reinicialização.
+
+Esse ensaio cobriu a recuperação da cópia temporária. A leitura completa de aplicativos e a criação de uma nova ISO ainda precisam de validação em mídia real.
+
+## O que ainda precisa de homologação
+
+Nenhum WIM foi modificado para estes testes. Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 233 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.

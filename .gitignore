@@ -1,0 +1,12 @@
+**/obj/
+**/bin/
+**/TestResults/
+artifacts/
+.vs/
+*.user
+*.suo
+*.iso
+*.wim
+*.esd
+autounattend.xml
+*.log

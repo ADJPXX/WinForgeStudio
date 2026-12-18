@@ -1,0 +1,294 @@
+global using System.IO;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using WinForge.Core;
+using WinForge.KnowledgeBase;
+
+namespace WinForge.UI;
+
+public sealed partial class StudioViewModel : ObservableObject
+{
+    private readonly IStudioSession session;
+    private readonly Dialogs dialogs;
+    public ConsoleModel Log { get; }
+    public Section[] Nav { get; } =
+    [
+        new("Imagem", "disc", "Escolha a origem e as edições que entram na sua mídia."),
+        new("Apps da ISO", "grid", "Marque os aplicativos que deseja remover da edição principal."),
+        new("Ajustes", "sliders", "Defina preferências da máquina e dos novos usuários."),
+        new("Serviços", "services", "Marque os serviços que receberão um novo tipo de inicialização."),
+        new("Programas", "box", "Incorpore instaladores e defina a sequência de execução."),
+        new("Instalação", "monitor", "Configure as respostas do Windows Setup e confira o XML."),
+        new("Integrações", "chip", "Adicione drivers e atualizações à imagem offline."),
+        new("Perfis", "profiles", "Compare os presets ou reutilize sua seleção em JSON."),
+        new("Construir", "build", "Revise o plano e escolha um novo arquivo de destino.")
+    ];
+    public List<Choice> Tweaks { get; }
+    public List<Choice> Services { get; }
+    public List<Choice> Components { get; } = [];
+    public List<ProfileRow> Presets { get; }
+    public List<AppRow> SoftwareCatalog { get; } = Provision.Catalog.Select(a => new AppRow(a)).ToList();
+    public ObservableCollection<QueueRow> Queue { get; } = [];
+    public ObservableCollection<Integration> Integrations { get; } = [];
+    private SetupOptions setup = new();
+    private List<Field> fields = [];
+    public IEnumerable<Field> Options => fields.Where(f => !f.Help.Category.StartsWith("Programas"));
+    public IEnumerable<Field> AppOptions => fields.Except(Options);
+    public string[] Risks { get; } = ["Todos os riscos", "Seguro", "Moderado", "Avançado"];
+    public string[] Categories => ["Todas as categorias", .. Tweaks.Select(t => t.Group).Distinct()];
+    public string[] Kinds { get; } = ["Aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema", "Todos os tipos", "Só no catálogo"];
+    public Choice Compression { get; }
+    public Choice Prompt { get; }
+    public Choice Unlock { get; }
+    private bool batch;
+
+    [ObservableProperty] private Help inspector = Guide.Source;
+    [ObservableProperty] private int page;
+    [ObservableProperty] private string query = "";
+    [ObservableProperty] private int riskIndex;
+    [ObservableProperty] private int categoryIndex;
+    [ObservableProperty] private int kindIndex;
+    [ObservableProperty] private string? product;
+    [ObservableProperty] private EditionRow[] editions = [];
+    [ObservableProperty] private EditionRow[] boots = [];
+    [ObservableProperty] private EditionRow? primary;
+    [ObservableProperty] private EditionRow? boot;
+    [ObservableProperty] private string? featureSource;
+    public int View => string.IsNullOrWhiteSpace(Query) ? Math.Max(0, Page) : 9;
+    public string Heading => View == 9 ? "Resultados" : View == 0 ? "Imagem do Windows" : Nav[View].Name;
+    public string Caption => View == 9 ? "Pesquisa no catálogo, na descrição técnica e nas consequências." : Nav[View].Caption;
+    public bool HasSource => session.Source != null;
+    public bool NeedsSource => !HasSource;
+    public bool IsStart => View == 0 && NeedsSource;
+    public bool HasIso => session.Source?.Media != null;
+    public string FileLabel => session.Source is { } src ? Path.GetFileName(src.Original) : "Nenhuma imagem aberta";
+    public string SourceTitle => HasSource ? FileLabel : "Abra uma imagem do Windows";
+    public string SourceInfo => HasSource ? session.Source!.Original : "Selecione uma ISO oficial ou um arquivo WIM ou ESD do Windows 10 ou 11.";
+    public string SourceButton => HasSource ? "Trocar imagem" : "Abrir imagem";
+    public bool HasAdk => MediaEngine.FindOscdimg() != null;
+    public string AdkStatus => HasAdk ? "ADK disponível" : "Instalar ADK";
+    public bool HasQueue => Queue.Count != 0;
+    public bool HasIntegrations => Integrations.Count != 0;
+    public bool IsLoaded => Product != null;
+    private int? ImageBuild => Version.TryParse(Primary?.Data.Version, out var version) && version.Build > 0
+        ? version.Build : null;
+    public string CompatibilityNote => Inspector.HasMetadata && ImageBuild is int build &&
+        !Catalog.SupportsBuild(Inspector, build)
+        ? $"Fora da faixa prevista para a build {build}. A opção pode não existir ou ser ignorada." : "";
+    public bool OutsideSupport => CompatibilityNote.Length > 0;
+    partial void OnInspectorChanged(Help value)
+    {
+        OnPropertyChanged(nameof(CompatibilityNote));
+        OnPropertyChanged(nameof(OutsideSupport));
+    }
+    public string[] Modes { get; } = ["Automático", "Manual", "Desativado"];
+
+    public StudioViewModel(IStudioSession session, Dialogs dialogs, ConsoleModel log)
+    {
+        this.session = session;
+        this.dialogs = dialogs;
+        Log = log;
+        Choice Make(TweakDefinition t) => new(t, t.Help, t.Category,
+            t.Service == null ? t.Subcategory : $"{t.Service}  •  {t.Subcategory}", Changed);
+        Tweaks = Catalog.Tweaks.Where(t => t.Service == null).Select(Make).ToList();
+        oneDrive = Tweaks.Single(c => c.Help.Id == "priv-remove-onedrive");
+        references = Catalog.Packages.Select(p => new Choice(p, p.ReferenceHelp, p.Kind,
+            $"Referência • {p.Subcategory} • sem detecção confirmada", Changed) { Available = false }).ToArray();
+        Services = Catalog.Tweaks.Where(t => t.Service != null).Select(Make).ToList();
+        Compression = new("esd", Guide.Esd, "Saída", "install.wim → install.esd", Changed);
+        Prompt = new("noprompt", Guide.NoPrompt, "Saída", "Somente para UEFI", Changed);
+        Unlock = new("packages", Guide.Packages, "Proteção", "Acesso avançado nesta sessão", Changed);
+        Presets = Catalog.Presets.Select(p =>
+        {
+            var list = p.Ids.Select(id => Catalog.Tweaks.Single(t => t.Id == id)).ToArray();
+            var technical = string.Join("\n", list.Select(t => "+ " + t.Help.Title));
+            int high = list.Count(t => t.Help.Risk == Risk.Advanced);
+            return new ProfileRow(p, new Help(p.Name, "Preset", p.Summary, Guide.Presets.Benefits,
+                Guide.Presets.Risks + $" Opções avançadas incluídas: {high}.", list.Max(t => t.Help.Risk), technical),
+                $"{list.Length} alterações  •  {high} avançadas");
+        }).ToList();
+        SetOptions(setup);
+        Queue.CollectionChanged += (_, _) => Refresh();
+        Integrations.CollectionChanged += (_, _) => Refresh();
+    }
+
+    private void SetOptions(SetupOptions options)
+    {
+        setup = options;
+        fields = typeof(SetupOptions).GetProperties().Select(p =>
+            new Field(setup, p, Provision.Options[p.Name], f =>
+            {
+                if (f.Key is nameof(SetupOptions.DiskNumber) or nameof(SetupOptions.Partition))
+                    fields.Single(d => d.Key == nameof(SetupOptions.ConfirmErase)).Text = "";
+                Inspector = f.Help;
+                Refresh();
+            })).ToList();
+        OnPropertyChanged(nameof(Options));
+        OnPropertyChanged(nameof(AppOptions));
+    }
+
+    partial void OnPageChanged(int value)
+    {
+        if (value < 0) return;
+        Query = "";
+        RiskIndex = 0;
+        Inspector = Guide.Sections[value];
+        NotifyView();
+        OnPropertyChanged(nameof(AdkStatus));
+        OnPropertyChanged(nameof(HasAdk));
+    }
+    private void NotifyView()
+    {
+        OnPropertyChanged(nameof(View));
+        OnPropertyChanged(nameof(Heading));
+        OnPropertyChanged(nameof(Caption));
+        OnPropertyChanged(nameof(IsStart));
+    }
+    partial void OnQueryChanged(string value) { NotifyView(); OnPropertyChanged(nameof(Results)); }
+    partial void OnRiskIndexChanged(int value) => Filter();
+    partial void OnCategoryIndexChanged(int value) => Filter();
+    partial void OnKindIndexChanged(int value) { Filter(); NotifyInventory(); }
+    partial void OnPrimaryChanged(EditionRow? value)
+    {
+        foreach (var row in Editions) row.Primary = row == value;
+        if (value != null) value.Keep = true;
+        ResetInventory();
+        OnPropertyChanged(nameof(CompatibilityNote));
+        OnPropertyChanged(nameof(OutsideSupport));
+        Unlock.Selected = false;
+        Refresh();
+        if (value != null && HasSource && Idle && !batch)
+            _ = RunAsync("Ler aplicativos da edição", ReadAppsAsync);
+    }
+    partial void OnFeatureSourceChanged(string? value)
+    {
+        Inspector = value == null ? Guide.Payload : Guide.Payload with { Technical = Guide.Payload.Technical.Replace("<pasta>", value) };
+        Refresh();
+    }
+    partial void OnProductChanged(string? value) => OnPropertyChanged(nameof(IsLoaded));
+    partial void OnBootChanged(EditionRow? value) => Refresh();
+
+    private void Changed(Choice choice)
+    {
+        if (batch) return;
+        Inspector = choice.Help;
+        if (choice == Unlock)
+        {
+            foreach (var c in Components.Where(c => c.Item is Component { Kind:"Package", Locked:false }))
+            {
+                if (!Unlock.Selected) c.Selected = false;
+                c.Available = Unlock.Selected;
+            }
+        }
+        Refresh();
+    }
+
+    private void Filter()
+    {
+        OnPropertyChanged(nameof(ListMessage));
+        foreach (string prop in new[] { nameof(TweakList), nameof(ServiceList), nameof(ComponentList), nameof(Results) })
+            OnPropertyChanged(prop);
+    }
+
+    private bool Accept(Help help) => RiskIndex <= 0 || RiskIndex == (int)help.Risk + 1;
+    public IEnumerable<Choice> TweakList => Tweaks.Where(c => Accept(c.Help) &&
+        (CategoryIndex <= 0 || c.Group == Categories[CategoryIndex]));
+    public IEnumerable<Choice> ServiceList => Services.Where(c => Accept(c.Help));
+
+    private List<ResultRow> All(bool selected)
+    {
+        List<ResultRow> rows = [];
+        void Add(Help help, int page) => rows.Add(new(help, page, Nav[page].Name));
+        foreach (var entry in Components.Concat(Tweaks).Concat(Services).Where(c => !selected || c.Selected))
+        {
+            if (entry.Item is Component || (entry == oneDrive && HasOneDrive))
+                rows.Add(new(entry.Help, 1, "Na imagem • " + entry.Hint));
+            else Add(entry.Help, entry.IsService ? 3 : 2);
+        }
+        foreach (var f in fields.Where(f => !selected || f.Active))
+            Add(f.Help, f.Help.Category.StartsWith("Programas") ? 4 : 5);
+        foreach (var q in Queue) Add(q.Help, 4);
+        foreach (var item in Integrations) Add(item.Help with { Title = item.Name }, 6);
+        if (!selected || FeatureSource != null) Add(Guide.Payload with
+        {
+            Technical = Guide.Payload.Technical.Replace("<pasta>", FeatureSource ?? "<pasta>")
+        }, 1);
+        if (!selected || Compression.Selected) Add(Compression.Help, 8);
+        if (!selected || Prompt.Selected) Add(Prompt.Help, 8);
+        if (!selected)
+        {
+            foreach (var row in staged) rows.Add(new(row.Help, 1, row.Hint));
+            foreach (var row in Unconfirmed()) rows.Add(new(row.Help, 1, row.Hint));
+            foreach (var app in SoftwareCatalog) Add(app.Help, 4);
+            foreach (var preset in Presets) Add(preset.Help, 7);
+            for (var i = 0; i < Nav.Length; i++) Add(Guide.Sections[i], i);
+            Add(Guide.Updates, 6); Add(Guide.Boot, 0); Add(Guide.Editions, 0); Add(Guide.Packages, 1); Add(Guide.Recovery, 0);
+        }
+        return rows;
+    }
+
+    public List<ResultRow> Review => All(true);
+    public string CountText => Review.Count == 1 ? "1 alteração" : $"{Review.Count} alterações";
+    public string Summary => Primary == null ? "Abra uma imagem para habilitar a exportação." :
+        $"{Primary.Label}   •   {Editions.Count(e => e.Keep)} edição(ões) na saída\n" +
+        $"{Review.Count} alterações   •   {Review.Count(c => c.Help.Risk == Risk.Advanced)} avançadas   •   {Queue.Count} programa(s)";
+    public List<ResultRow> Results
+    {
+        get
+        {
+            if (View != 9) return [];
+            var needle = Query.Trim();
+            var compare = CultureInfo.CurrentCulture.CompareInfo;
+            const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;
+            bool ExactKeyword(Help h) => h.SearchKeywords.Any(word => compare.Compare(word, needle, options) == 0);
+            return All(false).Where(r => Accept(r.Help) &&
+                (needle.Length < 3 ? ExactKeyword(r.Help) || compare.IsPrefix(r.Help.Title, needle, options)
+                    : compare.IndexOf(r.Help.SearchText, needle, options) >= 0))
+                .OrderByDescending(row => ExactKeyword(row.Help)).ToList();
+        }
+    }
+    public string Xml
+    {
+        get
+        {
+            bool hasQueue = HasQueue || Tweaks.Any(t => t.Selected && t.Item is TweakDefinition { Command: not null });
+            try
+            {
+                var xml = Provision.Xml(setup, Primary?.Data.Architecture ?? "x64", hasQueue);
+                return xml.Length == 0 ? "<!-- Nenhuma resposta configurada. O XML será omitido. -->" : xml;
+            }
+            catch (Exception ex) { return "Confira os valores. " + ex.Message; }
+        }
+    }
+    private void Refresh()
+    {
+        if (batch) return;
+        foreach (string name in new[] { nameof(HasSource), nameof(NeedsSource), nameof(IsStart), nameof(HasIso), nameof(FileLabel), nameof(SourceTitle),
+            nameof(SourceInfo), nameof(SourceButton), nameof(ShowInventoryList), nameof(ShowInventoryStart),
+            nameof(Review), nameof(CountText), nameof(Summary),
+            nameof(HasQueue), nameof(HasIntegrations), nameof(Xml),
+            nameof(Results) }) OnPropertyChanged(name);
+    }
+
+    [RelayCommand] private void Navigate(string value)
+    {
+        Query = "";
+        Page = int.Parse(value);
+        if (Page == 1) ResetAppFilters();
+    }
+    [RelayCommand] private void Clear() => Query = "";
+    [RelayCommand] private void GoTo(ResultRow result)
+    {
+        Query = "";
+        RiskIndex = CategoryIndex = 0;
+        KindIndex = references.Any(c => c.Help == result.Help) ? 5 :
+            Components.Any(c => c.Help == result.Help && c.Group != "Appx") ? 4 : 0;
+        AppFilter = "";
+        Page = result.Page;
+        Inspector = result.Help;
+        FocusRequested?.Invoke(result.Help.Title);
+    }
+    public event Action<string>? FocusRequested;
+}
