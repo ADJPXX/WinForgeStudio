@@ -1,0 +1,92 @@
+# WinForge Studio
+
+Aplicativo WPF em português para preparar mídias do Windows 10 e 11 em um computador Windows x64. A solução usa C# 12, .NET 8, CommunityToolkit.Mvvm e injeção de dependências.
+
+**[Guia de uso e validação em máquina virtual](GUIA.md)** · [Catálogo JSON](Catalogo.json) · [Referências do catálogo](WinForge.KnowledgeBase/Referencias.md) · [Presets](WinForge.KnowledgeBase/Presets.json) · [Validação](VALIDACAO.md)
+
+**[Relatório de auditoria técnica e testes de resiliência](AUDITORIA.md)** · [Recuperação de sessões](GUIA.md#cancelamento-e-recuperação)
+
+![Tela inicial do WinForge Studio com o botão Abrir imagem e quatro perfis rápidos](docs/imagem.png)
+
+Na tela inicial, escolha **Abrir imagem** para começar com uma ISO, um WIM ou um ESD. Em **Perfis rápidos**, selecione uma das quatro combinações de ajustes e serviços para ler o resumo antes de confirmar. Use **Ver perfis** para compará-las.
+
+Se a janela estiver estreita, passe o ponteiro sobre os ícones da barra lateral para ver os nomes das seções. Use **Ctrl+K** para buscar uma opção e **F1** para abrir ou recolher o inspetor. O botão **Revisar** leva à tela **Construir**, onde você pode conferir as alterações antes de gerar a mídia.
+
+## Reutilizar as configurações ao formatar
+
+Use **Salvar JSON** (**Ctrl+S**) na barra superior. Guarde o arquivo fora do disco que será formatado. Para refazer a mídia, escolha **Abrir JSON** (**Ctrl+O**), selecione a ISO quando solicitado e confira a revisão. A importação exige confirmação quando encontra diferenças entre o perfil e a mídia.
+
+O perfil guarda as escolhas de edições, remoções, ajustes, serviços, instalação, fila de programas, integrações e opções de saída. Guarde também os instaladores, drivers e atualizações locais. O JSON guarda os caminhos deles e os hashes dos instaladores. Senha, autorização de pacotes e confirmação de apagamento ficam de fora. Veja [como restaurar o perfil](GUIA.md#salvar-e-abrir-um-perfil-json).
+
+## Executar
+
+1. Abra `WinForge.Studio.exe` em Windows x64. O executável publicado inclui o runtime do .NET 8 e solicita elevação pelo UAC. Esta compilação local não tem assinatura digital. Confira a origem e o SHA-256 ou compile a partir do código.
+2. Para gerar uma ISO, instale o componente **Ferramentas de Implantação** do [Windows ADK](https://learn.microsoft.com/pt-br/windows-hardware/get-started/adk-install). Se o WinForge não encontrar o `oscdimg.exe`, use **Instalar ADK** na barra lateral para abrir a página oficial. O kit, o Windows e os programas de terceiros não são redistribuídos aqui.
+3. Em **Imagem**, abra uma ISO oficial ou um WIM/ESD. A edição principal recebe a manutenção e passa ao índice 1. Edições adicionais marcadas mantêm o conteúdo interno. A escolha de programas e o XML são comuns à ISO.
+4. Em [**Apps da ISO**](docs/aplicativos.png), veja os aplicativos da edição. A leitura é automática na abertura e na troca de edição. Marque apenas o que deseja remover. Use **Ver catálogo** para consultar fichas sem detecção confirmada e **Ler recursos e pacotes** para consultar as outras categorias.
+5. Em **Construir**, revise as opções, escolha um nome de saída novo e acompanhe o console. Para converter formatos sem instalar programas ou automatizar o Setup, use **Exportar WIM** ou **Exportar ESD**. Para criar mídia inicializável, use uma ISO como origem e selecione **Gerar ISO**.
+6. Teste a saída em uma VM com disco vazio antes do uso em hardware. Guarde a ISO original e o perfil JSON para conseguir reproduzir o processo.
+
+> **Atenção** — o particionamento GPT automático instrui o instalador a apagar o disco escolhido no computador de destino. Ele começa desligado e exige confirmação digitada. A senha da conta local entra em texto legível no XML da mídia. Use uma senha temporária exclusiva e proteja a ISO. A prévia e o JSON não revelam essa senha. Revise todos os instaladores, scripts e argumentos importados.
+
+## Compilar e testar
+
+Em Windows x64, com SDK .NET 8 ou posterior, PowerShell e acesso ao NuGet, abra a pasta que contém `WinForgeStudio.sln`. A compilação não exige privilégios administrativos, ADK ou imagem do Windows.
+
+```powershell
+.\build.ps1
+```
+
+O script interrompe a publicação diante de falhas. Ele restaura os pacotes, compila os quatro projetos, executa o xUnit e publica um arquivo único autossuficiente. Para personalizar a saída, use `-Configuration Debug` ou `-Output 'D:\WinForge\publicado'`.
+
+| Artefato padrão | Conteúdo |
+| --- | --- |
+| `artifacts\win-x64\WinForge.Studio.exe` | Aplicação para Windows x64 |
+| `artifacts\win-x64\WinForge.Studio.exe.sha256` | Hash do executável gerado localmente |
+| `artifacts\tests\WinForge.trx` | Relatório de execução dos testes |
+
+Para verificar o executável gerado na pasta padrão, execute o comando abaixo e compare com o arquivo de soma.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\artifacts\win-x64\WinForge.Studio.exe'
+```
+
+## Base de conhecimento
+
+As **233 fichas** têm identificador estável, categoria, subcategoria, explicações em português, nível de risco, versões previstas, ação técnica e palavras-chave em português e inglês. Para experimentar a busca, digite **recall**. O [exemplo do inspetor](docs/recall.png) distingue a política de capturas, o recurso opcional e o componente de IA compartilhado.
+
+| Área | Fichas |
+| --- | ---: |
+| Famílias de aplicativos Appx | 71 |
+| Recursos opcionais | 22 |
+| Recursos sob demanda | 28 |
+| Pacotes de manutenção do sistema | 6 |
+| Privacidade e telemetria | 29 |
+| Interface e Explorador | 29 |
+| Desempenho e jogos | 16 |
+| Windows Update | 6 |
+| Serviços | 26 |
+| **Total** | **233** |
+
+O [catálogo JSON](Catalogo.json) é uma exportação legível das definições C# em `WinForge.KnowledgeBase`. O aplicativo usa as definições compiladas. Para alterar uma ficha, edite o código e regenere o JSON usando PowerShell 7.4 ou superior. Depois execute os testes pelo script de compilação. O teste de integridade compara todo o conteúdo exportado com a base compilada.
+
+```powershell
+pwsh -File .\export-catalog.ps1
+.\build.ps1
+```
+
+## Organização e decisões técnicas
+
+- **WinForge.Core** serializa o acesso às imagens em `StudioSession`. A API de disco virtual abre a ISO em modo de leitura. `ProcessRunner` executa as ferramentas em Job Objects, com argumentos separados na API e sem shell intermediário. `OfflineRegistrySession` gerencia as hives e `WimMountManager` registra a montagem antes de iniciar o DISM. A recuperação confere os marcadores e o inventário da máquina.
+- **WinForge.KnowledgeBase** reúne 78 ajustes de Registro, duas opções de energia, 26 serviços, 127 fichas de componentes e quatro presets. Itens do inventário sem documentação específica recebem aviso de risco avançado. O inspetor exibe a operação planejada. O valor preexistente de cada chave não é consultado durante a navegação.
+- **WinForge.UI** contém as nove telas, o inspetor, os filtros, a fila, a prévia XML com senha mascarada e o console. A fila aceita instaladores locais e dez itens de catálogo. O WinGet ou HTTPS é usado durante a construção apenas nos itens escolhidos. A ordem e as dependências são revisadas pelo operador.
+- **WinForge.Tests** cobre o catálogo, a serialização, os comandos, a interpretação de saídas, regras de segurança, XML, scripts, inventário, verificação do catálogo de boot e modelos de tela. Os testes não precisam montar discos nem alterar o Registro.
+
+## Limites da entrega
+
+A verificação local incluiu a compilação Release, a publicação x64, os testes automatizados e a renderização fora da tela com .NET 8. Neste ambiente havia SDK e runtime .NET 10. O script permite que o processo dos testes use um runtime posterior quando falta o 8. O executável publicado incorpora o runtime 8.
+
+A [recuperação de uma montagem WIM real](VALIDACAO.md#recuperação-em-uma-montagem-real) foi verificada. A homologação completa ainda precisa cobrir geração e instalação de uma nova mídia, integração de drivers e atualizações, download e instalação dos programas do catálogo e boot BIOS/UEFI. A compatibilidade de cada política e das opções experimentais de Setup depende da edição e da compilação. Consulte o [roteiro de homologação](GUIA.md#roteiro-de-homologação-em-vm) antes de usar a mídia.
+
+Veja também as telas de [ajustes](docs/ajustes.png), [instalação](docs/instalacao.png) e [perfis](docs/perfis.png). As capturas mostram a interface WPF renderizada com dados simulados.
+
