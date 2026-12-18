@@ -14,7 +14,7 @@ public partial class App : Application
         {
             MediaEngine.RequireAdmin();
             services = new ServiceCollection()
-                .AddSingleton<ConsoleModel>()
+                .AddSingleton(_ => ConsoleModel.StartSession())
                 .AddSingleton<IProgress<MediaProgress>>(s => s.GetRequiredService<ConsoleModel>())
                 .AddSingleton<IStudioSession, StudioSession>()
                 .AddSingleton<Dialogs>()

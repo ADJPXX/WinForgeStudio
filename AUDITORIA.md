@@ -23,7 +23,7 @@
 
 Cada arquivo recebe um identificador aleatório `HKLM\WinForge_<GUID>`. O marcador `.hive-<GUID>.lock` fica fora da árvore montada e é persistido antes de `reg load`. O código só recupera os identificadores vinculados ao trabalho e recusa marcadores ativos ou inválidos. Uma chave homônima inesperada não autoriza descarregar hives alheias.
 
-O motor usa `SOFTWARE`, `SYSTEM`, `DEFAULT` e `Users\Default\NTUSER.DAT`. Nenhum campo da sessão contém `RegistryKey`. A leitura do ADK em [IsoMastering](WinForge.Core/Media/IsoMastering.cs) também tem escopo local. Ao finalizar, o código aguarda as escritas, fecha as chaves, executa `GC.Collect()`, `GC.WaitForPendingFinalizers()` e `GC.Collect()` numa tarefa separada. O tempo de espera é limitado a 10 segundos porque [a espera de finalizadores pode não terminar](https://learn.microsoft.com/en-us/dotnet/api/system.gc.waitforpendingfinalizers?view=net-8.0). Se excedido, a interface recebe um aviso e a recuperação prossegue.
+O motor usa `SOFTWARE`, `SYSTEM`, `DEFAULT` e `Users\Default\NTUSER.DAT`. Nenhum campo da sessão contém `RegistryKey`. A consulta opcional ao ADK em [IsoMastering](WinForge.Core/Media/IsoMastering.cs) também tem escopo local. Ao finalizar, o código aguarda as escritas, fecha as chaves, executa `GC.Collect()`, `GC.WaitForPendingFinalizers()` e `GC.Collect()` numa tarefa separada. O tempo de espera é limitado a 10 segundos porque [a espera de finalizadores pode não terminar](https://learn.microsoft.com/en-us/dotnet/api/system.gc.waitforpendingfinalizers?view=net-8.0). Se excedido, a interface recebe um aviso e a recuperação prossegue.
 
 O [reg unload](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/reg-unload) tem até seis tentativas. Os cinco intervalos são de 250, 500, 1.000, 2.000 e 2.000 ms. A confirmação enumera os nomes em HKLM sem reabrir a hive. Se ainda estiver presente, o marcador continua no disco e bloqueia a desmontagem.
 
@@ -44,7 +44,9 @@ A [lista de atributos de criação](https://learn.microsoft.com/en-us/windows/wi
 
 São limites por chamada. Uma recuperação pode precisar de várias chamadas. Os leitores de saída e erro trabalham separadamente. Uma linha superior a 1.048.576 caracteres ou uma listagem integral superior a 67.108.864 caracteres interrompe a operação para evitar interpretar dados truncados.
 
-O executor atende DISM, reg.exe, Oscdimg, WinGet e a consulta fixa do PowerShell. O aplicativo não chamava nem precisa chamar `bcdboot.exe` para montar uma ISO. A abertura voluntária da página do ADK pelo navegador padrão fica fora do job para não matar o navegador ao fechar o WinForge. A fila executada no Windows de destino é independente do processo que construiu a mídia.
+O executor atende DISM, reg.exe, Oscdimg, WinGet e a consulta fixa do PowerShell. A abertura da pasta de logs usa o shell do Windows. A fila executada no Windows de destino é independente do processo que construiu a mídia.
+
+[WindowsIso](WinForge.Core/Media/WindowsIso.cs) cria o UDF e o catálogo de inicialização com IMAPI2FS em segundo plano. Libera os objetos COM em ordem inversa e fecha o fluxo de saída antes da verificação estrutural. O arquivo temporário só recebe o nome definitivo quando as verificações passam. O Oscdimg permanece opcional para falhas COM.
 
 Os streams de extração, cópia, hash e provisionamento têm escopos de descarte. O disco virtual da ISO usa `SafeFileHandle`. O motor não cria `FileSystemWatcher` na montagem. O arquivo de exclusão mútua da instância, o marcador do trabalho e os marcadores de hive ficam **fora** de `mount-<GUID>`.
 
@@ -52,6 +54,7 @@ Os streams de extração, cópia, hash e provisionamento têm escopos de descart
 
 1. O aplicativo adquire a trava de instância em `%ProgramFiles%\WinForge Studio\Jobs`. O diário `active_mounts.json` fica na subpasta protegida do trabalho, ao lado da pasta de montagem. A área já tinha ACL para Administradores e SYSTEM. Isso evita usar um arquivo editável por um usuário comum como autorização para um processo elevado.
 2. O gerenciador grava `Image`, `Index` e `Mount` em arquivo temporário, força a gravação e o renomeia no mesmo volume. Cada trabalho admite uma montagem por vez. O ESD de entrada é exportado para uma cópia WIM antes da manutenção.
+   A inspeção de `install.wim` dentro de `Original\sources` usa `/ReadOnly /Optimize`. [WimPath](WinForge.Core/Media/WimPath.cs) verifica a [marca de nova análise do WIM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/c8e77b37-3909-4fe6-a4ea-2b9d423b1ee4) dentro da imagem. Junções, links simbólicos e marcas desconhecidas continuam bloqueados.
 3. A recuperação automática e o botão **Recuperar montagens** na barra lateral liberam hives, verificam os marcadores antigos e novos, consultam o DISM e conferem diretório, imagem e índice. Se necessário, tentam `/Remount-Image` e depois `/Unmount-Image /Discard`. Uma operação de descarte já iniciada usa um token independente do cancelamento da interface.
 4. Somente se o alvo continuar inválido e for a única montagem identificada, o serviço tenta [/Cleanup-Mountpoints](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-image-management-command-line-options-s14?view=windows-11#cleanup-mountpoints). O comando legado `/Cleanup-Wim` é a alternativa caso um novo inventário ainda comprove essa condição. Uma resposta desconhecida, hive pendente, montagem alheia conflitante ou pasta não vazia preserva os dados para diagnóstico.
 5. A pasta de montagem só é apagada **sem recursão**. A recuperação manual do projeto atual mantém `Original` e as seleções. As cópias interrompidas de inspeção e construção podem ser excluídas após a confirmação.
@@ -69,7 +72,7 @@ Na etapa de auditoria, o projeto recebeu **76 novos casos xUnit**. Os 692 casos 
 | [OfflineRegistrySessionTests.cs](WinForge.Tests/OfflineRegistrySessionTests.cs) | Marcadores reais em pasta temporária e acesso simulado a hives. Descarte concorrente, sequência de coleta, falhas de escrita, tentativas e confirmação da descarga. |
 | [WimMountManagerTests.cs](WinForge.Tests/WimMountManagerTests.cs) | DISM simulado, falsos sucessos, erros de commit, diário legado, exclusão mútua e proteção de montagens alheias. |
 | [ResilienceTests.cs](WinForge.Tests/ResilienceTests.cs) | 32 concorrentes, arquivo real mantido aberto, limpeza após bloqueio, espera por leitor, cópias interrompidas, proteção de caminhos e respostas incompletas. |
-| [UiRecoveryTests.cs](WinForge.Tests/UiRecoveryTests.cs) | Ocupação, cancelamento único, fechamento durante trabalho, falhas compostas e controle de memória do console. |
+| [UiRecoveryTests.cs](WinForge.Tests/UiRecoveryTests.cs) | Ocupação, cancelamento único, fechamento durante trabalho, falhas compostas e limites do console e gravação do log de sessão. |
 
 ### Medição de handles
 

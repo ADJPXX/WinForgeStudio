@@ -154,8 +154,10 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         try
         {
             ct.ThrowIfCancellationRequested();
-            await run($"Montar {Path.GetFileName(record.Image)} • {record.Index}", ct, "/Mount-Image",
-                "/ImageFile:" + record.Image, "/Index:" + record.Index, "/MountDir:" + record.Mount, "/CheckIntegrity")
+            // O DISM materializa subpastas sob demanda. A inspeção não pode editar a origem.
+            string[] mountFlags = commit ? ["/Optimize", "/CheckIntegrity"] : ["/Optimize", "/ReadOnly", "/CheckIntegrity"];
+            await run($"Montar {Path.GetFileName(record.Image)} • {record.Index}", ct, ["/Mount-Image",
+                "/ImageFile:" + record.Image, "/Index:" + record.Index, "/MountDir:" + record.Mount, .. mountFlags])
                 .ConfigureAwait(false);
             await cleanup.RequireReadyAsync(workspace, record, ct).ConfigureAwait(false);
             await work(record.Mount, ct).ConfigureAwait(false);

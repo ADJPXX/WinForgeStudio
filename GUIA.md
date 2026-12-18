@@ -10,7 +10,7 @@ O WinForge Studio prepara cópias de imagens do Windows 10 e 11. Para o primeiro
 - Para compilar e testar o código-fonte, o script `build.ps1` usa o SDK .NET 8 ou superior. Consulte o [README](README.md).
 - Use uma unidade NTFS local para a área de trabalho em `%ProgramFiles%\WinForge Studio\Jobs`. Reserve espaço para a extração, o WIM de trabalho, as cópias de saída e os programas. O pico depende dos índices escolhidos e da compressão. As verificações de espaço ocorrem em etapas e podem interromper o trabalho se o volume encher.
 - O aplicativo chama o DISM de `System32`. Confira a [compatibilidade do DISM com a imagem de destino](https://learn.microsoft.com/pt-br/windows-hardware/manufacture/desktop/dism-supported-platforms?view=windows-11), especialmente ao preparar uma versão mais nova do Windows.
-- Para **gerar uma ISO**, instale as **Ferramentas de Implantação** do [Windows ADK](https://learn.microsoft.com/pt-br/windows-hardware/get-started/adk-install) compatível com a mídia. Aplique as correções indicadas pela Microsoft. O WinForge procura `oscdimg.exe` nas pastas registradas do kit e no caminho padrão do Windows Kits. Se a ferramenta estiver ausente, o botão **Instalar ADK** na barra lateral abre a página oficial. A mídia já fornece o `boot.wim`.
+- Para **gerar uma ISO**, use uma mídia de instalação completa com os arquivos de boot. A gravação usa a [API de criação de imagens do Windows](https://learn.microsoft.com/en-us/windows/win32/api/imapi2fs/nf-imapi2fs-ifilesystemimage2-get_bootimageoptionsarray). O Windows ADK é opcional. Se a operação COM falhar e o `oscdimg.exe` estiver instalado, o WinForge pode tentar a gravação com ele.
 - Obtenha mídias, drivers e atualizações de fornecedores confiáveis. Compare o hash da ISO original com o publicado pela Microsoft, quando disponível. Confira as licenças de instalação e redistribuição antes de incorporar ou compartilhar qualquer programa.
 
 ## Navegar na interface
@@ -68,7 +68,9 @@ Expanda **Alteração técnica** para conferir a chave, o tipo e o valor de Regi
 
 ## Apps da ISO e componentes
 
-Ao abrir a imagem ou trocar a edição principal, o WinForge exporta uma cópia temporária do índice selecionado, monta essa cópia, lê os aplicativos e descarta a montagem. A operação pode levar alguns minutos. Em **Imagem**, clique em **Ver apps** ou entre em **Apps da ISO** na lateral. Você também chega lá por **Programas → Ver apps da ISO**.
+Escolha a edição principal em **Imagem** e clique em **Ver apps** ou entre em **Apps da ISO**. A primeira consulta pode levar alguns minutos. Se você abrir um JSON com componentes, o WinForge consulta diretamente a edição correspondente. Perfis que contêm apenas ajustes e serviços dispensam a montagem para essa consulta.
+
+Para o `install.wim` extraído de uma ISO, o WinForge monta o índice em modo de leitura na própria cópia privada. Para ESD e arquivos avulsos, o programa prepara um WIM de inspeção. Depois da consulta, libera a montagem. O inventário completo da edição fica em memória durante a sessão da ISO. Trocar a mídia limpa essa memória. **Atualizar apps** força uma nova leitura.
 
 ![Exemplo de inventário simulado com Copilot, OneDrive e Clipchamp](docs/aplicativos.png)
 
@@ -158,13 +160,19 @@ Os [quatro perfis rápidos](WinForge.KnowledgeBase/Presets.json) substituem as e
 
 Ao carregar um perfil antigo, o aplicativo converte os identificadores conhecidos. O ajuste legado `diagnostics` usava o nível 1 de diagnóstico. Seu sucessor, `priv-minimize-diagnostic-data`, solicita o nível 0 nas edições compatíveis. Recuse a confirmação para importar o restante do perfil sem essa alteração. Se um arquivo contiver os dois nomes para a mesma opção, corrija a duplicação antes de importá-lo.
 
-Em **Construir**, revise as alterações avançadas. A ISO usa o [Oscdimg](https://learn.microsoft.com/pt-br/windows-hardware/manufacture/desktop/oscdimg-command-line-options?view=windows-11) com entradas de boot BIOS e UEFI. A opção sem confirmação vale para UEFI e depende do carregador correspondente. Se a mídia permanecer em primeiro lugar na ordem de boot, o instalador poderá reiniciar em ciclo. O motor verifica a estrutura do catálogo El Torito e calcula o SHA-256. A validação funcional exige iniciar a mídia.
+Em **Construir**, revise as alterações avançadas. O gravador do Windows cria a ISO em UDF 1.02 com entradas de boot BIOS e UEFI. A opção sem confirmação vale para UEFI e depende de `efisys_noprompt.bin`. Se ele estiver ausente na mídia, o programa procura o carregador compatível no Windows x64 e, se disponível, no ADK. Se nenhum for encontrado, desmarque essa opção. Com a ISO em primeiro lugar na ordem de boot, o instalador pode reiniciar em ciclo. O WinForge calcula o SHA-256 durante a gravação nativa e verifica a estrutura do catálogo El Torito antes de publicar a saída. A validação funcional exige iniciar a mídia.
 
 Para conferir uma cópia, ajuste o caminho e compare o resultado com o hash salvo na geração.
 
 ```powershell
 Get-FileHash -LiteralPath 'D:\Imagens\WinForge.iso' -Algorithm SHA256
 ```
+
+## Consultar os logs depois de fechar o aplicativo
+
+Clique em **Abrir logs** na parte inferior da barra lateral ou pressione **Win+R** e digite `%LOCALAPPDATA%\WinForge\Logs`. Cada sessão grava um arquivo `WinForge-<data>-<hora>-<identificador>.log`. Selecione o da ocorrência pela data de modificação. O arquivo registra a etapa, mensagens das ferramentas, duração das operações e detalhes técnicos de exceções. A janela de erro indica o caminho do log quando disponível.
+
+A escrita ocorre em segundo plano. O fechamento normal aguarda a fila. Uma interrupção abrupta pode perder as últimas linhas. Se a fila encher, o arquivo avisa quantas linhas foram descartadas. O log pode incluir caminhos locais, nomes de pacotes e valores dos ajustes. Revise esses dados antes de compartilhá-lo. Se faltar acesso ou espaço para gravar, use **Exportar log** antes de fechar a janela.
 
 ## Cancelamento e recuperação
 
@@ -193,7 +201,7 @@ Get-Content -LiteralPath "$env:SystemRoot\Logs\DISM\dism.log" -Tail 80
 
 Este é um plano de validação para cada mídia gerada. Os testes automatizados do projeto não comprovam o boot, a aceitação do XML por uma compilação específica ou o funcionamento dos instaladores.
 
-1. **Referência.** Registre a edição, build, arquitetura, hash da ISO original, lista de drivers, versão do ADK, perfil e hash final. Verifique se o Windows original instala na VM de controle.
+1. **Referência.** Registre a edição, build, arquitetura, hash da ISO original, lista de drivers, método de gravação (IMAPI2 ou Oscdimg), perfil e hash final. Verifique se o Windows original instala na VM de controle.
 2. **Respostas.** Valide o XML final com o [Windows System Image Manager](https://learn.microsoft.com/pt-br/windows-hardware/customize/desktop/wsim/validate-an-answer-file) usando a imagem correspondente. Proteja eventuais credenciais. Confirme índice, idioma e todas as instruções de disco.
 3. **Firmware.** Faça um teste UEFI com disco virtual vazio. Teste BIOS legado em outra VM apenas com mídia e sistema compatíveis e sem particionamento GPT automático. Confira se o Setup encontra o armazenamento e inicia a edição correta.
 4. **Primeiro uso.** Remova a mídia virtual na primeira reinicialização adequada. Verifique cada tela esperada, teclado, fuso e usuário. Confira o log da fila e abra os programas. Reinicie novamente e confirme que o logon automático terminou.

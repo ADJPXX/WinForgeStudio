@@ -29,7 +29,7 @@ internal static class Guide
         Risk.Moderate, @"sources\boot.wim → /Mount-Image /Index:<índice> → /Commit");
 
     public static readonly Help Inventory = new("Aplicativos pré-instalados", "Apps da ISO",
-        "Ao abrir a mídia ou trocar a edição principal, o WinForge consulta os pacotes provisionados pelo DISM e procura o instalador do OneDrive. Use Ler recursos e pacotes para examinar os demais componentes do Windows.",
+        "Ao entrar em Apps da ISO, o WinForge consulta a edição escolhida e procura o instalador do OneDrive. A leitura fica disponível nesta sessão. Use Atualizar apps para repetir a consulta ou Ler recursos e pacotes para examinar outros componentes.",
         "A marcação indica remoção na próxima geração. A inspeção usa uma cópia temporária e descarta a montagem. Você pode guardar as escolhas em Salvar JSON.",
         "Um manifesto sem confirmação do DISM aparece somente para leitura. Aplicativos baixados depois da instalação podem não constar na mídia. Recursos adicionais podem exigir uma fonte compatível.",
         Risk.Safe, "dism /Image:<montagem> /Get-ProvisionedAppxPackages\nWindows\\System32 e SysWOW64\\OneDriveSetup.exe\nProgram Files\\WindowsApps\\<pacote>\\AppxManifest.xml\n/Get-Features • /Get-Capabilities • /Get-Packages");
@@ -101,10 +101,10 @@ internal static class Guide
         Risk.Advanced, @"efi\microsoft\boot\efisys_noprompt.bin" + "\nBIOS → boot\\etfsboot.com");
 
     public static readonly Help Build = new("Gerar mídia de instalação", "Construção",
-        "O WinForge prepara as cópias, aplica a seleção, finaliza as montagens e usa o oscdimg do Windows ADK para criar uma ISO com entradas BIOS e UEFI.",
+        "O WinForge aplica as alterações na cópia de trabalho e cria uma ISO com entradas BIOS e UEFI usando o gravador do Windows. O ADK é opcional.",
         "O SHA-256 ajuda a conferir a integridade da cópia gerada. Para guardar só as edições, exporte um WIM ou ESD avulso.",
         "A mídia perde a identidade da ISO oficial. Teste primeiro em uma VM descartável. O hash identifica o arquivo, sem atestar compatibilidade.",
-        Risk.Moderate, "oscdimg.exe • catálogo de boot BIOS + EFI\nSHA-256 da ISO final");
+        Risk.Moderate, "IMAPI2FS • UDF 1.02 • catálogo El Torito BIOS + EFI\nSHA-256 da ISO final. Oscdimg opcional em caso de falha do IMAPI2.");
 
     public static readonly Help[] Sections = [Source, Inventory, Tweaks, Services, Apps, Setup, Drivers, Presets, Build];
 }

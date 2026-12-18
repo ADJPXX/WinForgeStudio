@@ -9,6 +9,33 @@ public sealed class OfflineRegistrySessionTests
 {
     private static readonly Edit Sample = new(Hive.Software, @"Policies\Example", "Enabled", 1);
 
+    [Fact]
+    public async Task OneDriveRemovalRetriesTemporaryFileLocks()
+    {
+        using var lab = new Lab();
+        string file = Path.Combine(lab.Mount, @"Windows\System32\OneDriveSetup.exe");
+        File.WriteAllText(file, "teste");
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        using var handle = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var apply = lab.Registry.ApplyAsync(lab.Mount, [], true, default);
+        Assert.Contains(lab.Messages, m => m.Contains("Removendo System32"));
+        Assert.False(apply.IsCompleted);
+        handle.Dispose();
+        await apply;
+        Assert.False(File.Exists(file));
+        Assert.Contains(lab.Messages, m => m.Contains("Instalador removido de System32"));
+    }
+
+    [Theory]
+    [InlineData(0x80000008u, true)]  // WIMMount
+    [InlineData(0xA0000003u, false)] // junction
+    [InlineData(0xA000000Cu, false)] // symlink
+    [InlineData(0x80000017u, false)] // WOF
+    [InlineData(0x80000000u, false)]
+    [InlineData(0u, false)]
+    public void OnlyWimMountReparseTagsAreAllowedInsideTheImage(uint tag, bool expected) =>
+        Assert.Equal(expected, WimPath.IsWimTag(tag));
+
     // A montagem e os arquivos são temporários. Nenhum comando reg.exe toca o computador de teste.
     private sealed class Lab : IDisposable, IHiveAccess, IProgress<MediaProgress>
     {

@@ -105,6 +105,46 @@ public sealed class UiRecoveryTests
     }
 
     [Fact]
+    public async Task PersistentLogSurvivesCloseAndNeverExportsTheTemporaryPassword()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var first = ConsoleModel.StartSession(folder.FullName);
+            var vm = new StudioViewModel(new StudioSession(first), dialogs, first);
+            var secret = vm.Options.Single(f => f.Secret);
+            secret.Password = "sensitive-test";
+            await vm.RunAsync("Teste de gravação", _ => throw new IOException("Falha de escrita sensitive-test"));
+            Assert.Contains(first.LogFile!, Assert.Single(dialogs.Errors));
+            await vm.CloseAsync();
+            var saved = await File.ReadAllTextAsync(first.LogFile!);
+            Assert.Contains("Teste de gravação", saved);
+            Assert.Contains("Falha de escrita", saved);
+            Assert.Contains("IOException", saved);
+            Assert.DoesNotContain("sensitive-test", saved);
+            Assert.Contains("Sessão liberada", saved);
+            await using var second = ConsoleModel.StartSession(folder.FullName);
+            Assert.NotEqual(first.LogFile, second.LogFile);
+            Assert.Equal(saved, await File.ReadAllTextAsync(first.LogFile!));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task LogFailureDoesNotPreventManualExport()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            await using var model = ConsoleModel.StartSession(file);
+            Assert.NotNull(model.FileError);
+            model.Report(new("Teste", "mensagem do console"));
+            Assert.Contains(model.Snapshot(), s => s.Contains("mensagem do console"));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void DisplayAndExportRemainBoundedDuringLargeOutputs()
     {
         for (int i = 0; i < 1300; i++)

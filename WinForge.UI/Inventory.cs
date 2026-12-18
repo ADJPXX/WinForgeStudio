@@ -12,6 +12,8 @@ public sealed partial class StudioViewModel
     private readonly Choice[] references;
     private readonly List<Choice> staged = [];
     private EditionInventory? inventory;
+    // Apenas dados da cópia privada desta sessão. Nunca guardar seleções nem handles.
+    private readonly Dictionary<EditionRow, EditionInventory> scans = [];
     [ObservableProperty] private string appFilter = "";
 
     private bool HasOneDrive => inventory?.Apps.OneDriveInstallers.Count > 0;
@@ -20,7 +22,7 @@ public sealed partial class StudioViewModel
     public bool ShowInventoryStart => !ShowInventoryList;
     public string CatalogButton => KindIndex == 5 ? "Ver detectados" : "Ver catálogo";
     public bool ShowUnlock => KindIndex is 3 or 4;
-    public string ComponentCount => inventory is null ? "Nenhuma leitura concluída" :
+    public string ComponentCount => inventory is null ? "Escolha a edição e abra Apps da ISO para consultar os aplicativos." :
         (inventory.Apps.Apps.Count == 0 && inventory.Apps.Warning != null
             ? "Appx sem confirmação" : $"{inventory.Apps.Apps.Count} Appx provisionados") +
         (HasOneDrive ? "   •   OneDrive desktop" : "") +
@@ -83,6 +85,7 @@ public sealed partial class StudioViewModel
         Inspector = Guide.Inventory;
         RiskIndex = 0;
         AppFilter = "";
+        EnsureAppsVisible();
     }
 
     public IEnumerable<Choice> ComponentList
@@ -106,7 +109,11 @@ public sealed partial class StudioViewModel
         }
     }
 
-    partial void OnAppFilterChanged(string value) => Filter();
+    partial void OnAppFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(ComponentList));
+        OnPropertyChanged(nameof(ListMessage));
+    }
 
     private void ResetAppFilters()
     {
@@ -184,29 +191,53 @@ public sealed partial class StudioViewModel
         Refresh();
     }
 
-    private Task<EditionInventory> ScanAsync(EditionRow edition, bool advanced, CancellationToken token)
+    private void EnsureAppsVisible()
     {
-        Log.Report(new("Ler aplicativos", edition.Label));
-        return Task.Run(() => session.InspectEditionAsync(edition.Data.Index, advanced, token), token);
+        if (View != 1 || KindIndex == 5 || !HasSource || Primary == null || !Idle || batch || inventory != null) return;
+        _ = RunAsync("Ler aplicativos da edição", ReadAppsAsync);
     }
 
-    private async Task ReadAppsAsync(CancellationToken token)
+    private async Task<EditionInventory> ScanAsync(EditionRow edition, bool advanced, CancellationToken token,
+        bool force = false)
+    {
+        token.ThrowIfCancellationRequested();
+        bool canCache = session.Source?.Media != null;
+        if (!force && canCache && scans.TryGetValue(edition, out var cached) && (!advanced || cached.Other != null))
+        {
+            Log.Report(new("Inventário", "Reutilizando leitura da sessão • " + edition.Label));
+            return cached;
+        }
+        Log.Report(new("Ler aplicativos", edition.Label));
+        var scan = await Task.Run(() => session.InspectEditionAsync(edition.Data.Index, advanced, token), token);
+        token.ThrowIfCancellationRequested();
+        if (canCache)
+        {
+            if (!advanced && scans.TryGetValue(edition, out var previous)) scan = scan with { Other = previous.Other };
+            if (scan.Apps.Warning == null) scans[edition] = scan;
+            else scans.Remove(edition);
+        }
+        return scan;
+    }
+
+    private Task ReadAppsAsync(CancellationToken token) => ReadAppsAsync(token, false);
+
+    private async Task ReadAppsAsync(CancellationToken token, bool force)
     {
         var edition = Primary ?? throw new InvalidOperationException("Abra uma imagem primeiro.");
-        var scan = await ScanAsync(edition, false, token);
+        var scan = await ScanAsync(edition, false, token, force);
         if (edition != Primary) return;
-        SetInventory(scan with { Other = inventory?.Other });
+        SetInventory(scan with { Other = scan.Other ?? inventory?.Other });
         ResetAppFilters();
     }
 
     [RelayCommand(CanExecute = nameof(Idle))]
-    private Task ScanAppsAsync() => RunAsync("Atualizar aplicativos", ReadAppsAsync);
+    private Task ScanAppsAsync() => RunAsync("Atualizar aplicativos", token => ReadAppsAsync(token, true));
 
     [RelayCommand(CanExecute = nameof(Idle))]
     private Task InspectAsync() => RunAsync("Ler recursos e pacotes", async token =>
     {
         var edition = Primary ?? throw new InvalidOperationException("Abra uma imagem primeiro.");
-        var scan = await ScanAsync(edition, true, token);
+        var scan = await ScanAsync(edition, true, token, force: true);
         if (edition != Primary) return;
         SetInventory(scan);
         RiskIndex = 0;

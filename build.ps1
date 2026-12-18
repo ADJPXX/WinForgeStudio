@@ -30,8 +30,10 @@ try {
         '--no-restore','--no-build','--logger','console;verbosity=normal',
         '--logger','trx;LogFileName=WinForge.trx','--results-directory',(Join-Path $PSScriptRoot 'artifacts\tests')) + $common)
     $env:DOTNET_ROLL_FORWARD = $previous
+    # O pacote de fontes nao inclui .git. Use a mesma versao informativa ao publicar a partir dele.
     Invoke-WinForgeDotnet (@('publish','WinForge.UI\WinForge.UI.csproj','-c',$Configuration,
         '-r','win-x64','--self-contained','true','-o',$destination,
+        '-p:IncludeSourceRevisionInInformationalVersion=false',
         '-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true',
         '-p:EnableCompressionInSingleFile=true','-p:PublishTrimmed=false','-p:DebugType=None',
         '-p:DebugSymbols=false') + $common)

@@ -37,7 +37,7 @@ public sealed partial class StudioViewModel : ObservableObject
     public IEnumerable<Field> Options => fields.Where(f => !f.Help.Category.StartsWith("Programas"));
     public IEnumerable<Field> AppOptions => fields.Except(Options);
     public string[] Risks { get; } = ["Todos os riscos", "Seguro", "Moderado", "Avançado"];
-    public string[] Categories => ["Todas as categorias", .. Tweaks.Select(t => t.Group).Distinct()];
+    public string[] Categories { get; }
     public string[] Kinds { get; } = ["Aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema", "Todos os tipos", "Só no catálogo"];
     public Choice Compression { get; }
     public Choice Prompt { get; }
@@ -67,8 +67,6 @@ public sealed partial class StudioViewModel : ObservableObject
     public string SourceTitle => HasSource ? FileLabel : "Abra uma imagem do Windows";
     public string SourceInfo => HasSource ? session.Source!.Original : "Selecione uma ISO oficial ou um arquivo WIM ou ESD do Windows 10 ou 11.";
     public string SourceButton => HasSource ? "Trocar imagem" : "Abrir imagem";
-    public bool HasAdk => MediaEngine.FindOscdimg() != null;
-    public string AdkStatus => HasAdk ? "ADK disponível" : "Instalar ADK";
     public bool HasQueue => Queue.Count != 0;
     public bool HasIntegrations => Integrations.Count != 0;
     public bool IsLoaded => Product != null;
@@ -93,6 +91,7 @@ public sealed partial class StudioViewModel : ObservableObject
         Choice Make(TweakDefinition t) => new(t, t.Help, t.Category,
             t.Service == null ? t.Subcategory : $"{t.Service}  •  {t.Subcategory}", Changed);
         Tweaks = Catalog.Tweaks.Where(t => t.Service == null).Select(Make).ToList();
+        Categories = ["Todas as categorias", .. Tweaks.Select(t => t.Group).Distinct()];
         oneDrive = Tweaks.Single(c => c.Help.Id == "priv-remove-onedrive");
         references = Catalog.Packages.Select(p => new Choice(p, p.ReferenceHelp, p.Kind,
             $"Referência • {p.Subcategory} • sem detecção confirmada", Changed) { Available = false }).ToArray();
@@ -136,8 +135,7 @@ public sealed partial class StudioViewModel : ObservableObject
         RiskIndex = 0;
         Inspector = Guide.Sections[value];
         NotifyView();
-        OnPropertyChanged(nameof(AdkStatus));
-        OnPropertyChanged(nameof(HasAdk));
+        EnsureAppsVisible();
     }
     private void NotifyView()
     {
@@ -146,10 +144,10 @@ public sealed partial class StudioViewModel : ObservableObject
         OnPropertyChanged(nameof(Caption));
         OnPropertyChanged(nameof(IsStart));
     }
-    partial void OnQueryChanged(string value) { NotifyView(); OnPropertyChanged(nameof(Results)); }
+    partial void OnQueryChanged(string value) { results = null; NotifyView(); OnPropertyChanged(nameof(Results)); }
     partial void OnRiskIndexChanged(int value) => Filter();
-    partial void OnCategoryIndexChanged(int value) => Filter();
-    partial void OnKindIndexChanged(int value) { Filter(); NotifyInventory(); }
+    partial void OnCategoryIndexChanged(int value) => OnPropertyChanged(nameof(TweakList));
+    partial void OnKindIndexChanged(int value) { OnPropertyChanged(nameof(ComponentList)); NotifyInventory(); }
     partial void OnPrimaryChanged(EditionRow? value)
     {
         foreach (var row in Editions) row.Primary = row == value;
@@ -159,8 +157,7 @@ public sealed partial class StudioViewModel : ObservableObject
         OnPropertyChanged(nameof(OutsideSupport));
         Unlock.Selected = false;
         Refresh();
-        if (value != null && HasSource && Idle && !batch)
-            _ = RunAsync("Ler aplicativos da edição", ReadAppsAsync);
+        EnsureAppsVisible();
     }
     partial void OnFeatureSourceChanged(string? value)
     {
@@ -187,6 +184,7 @@ public sealed partial class StudioViewModel : ObservableObject
 
     private void Filter()
     {
+        results = null;
         OnPropertyChanged(nameof(ListMessage));
         foreach (string prop in new[] { nameof(TweakList), nameof(ServiceList), nameof(ComponentList), nameof(Results) })
             OnPropertyChanged(prop);
@@ -229,21 +227,24 @@ public sealed partial class StudioViewModel : ObservableObject
         return rows;
     }
 
-    public List<ResultRow> Review => All(true);
+    private List<ResultRow>? review;
+    public List<ResultRow> Review => review ??= All(true);
     public string CountText => Review.Count == 1 ? "1 alteração" : $"{Review.Count} alterações";
     public string Summary => Primary == null ? "Abra uma imagem para habilitar a exportação." :
         $"{Primary.Label}   •   {Editions.Count(e => e.Keep)} edição(ões) na saída\n" +
         $"{Review.Count} alterações   •   {Review.Count(c => c.Help.Risk == Risk.Advanced)} avançadas   •   {Queue.Count} programa(s)";
+    private List<ResultRow>? results;
     public List<ResultRow> Results
     {
         get
         {
             if (View != 9) return [];
+            if (results != null) return results;
             var needle = Query.Trim();
             var compare = CultureInfo.CurrentCulture.CompareInfo;
             const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;
             bool ExactKeyword(Help h) => h.SearchKeywords.Any(word => compare.Compare(word, needle, options) == 0);
-            return All(false).Where(r => Accept(r.Help) &&
+            return results = All(false).Where(r => Accept(r.Help) &&
                 (needle.Length < 3 ? ExactKeyword(r.Help) || compare.IsPrefix(r.Help.Title, needle, options)
                     : compare.IndexOf(r.Help.SearchText, needle, options) >= 0))
                 .OrderByDescending(row => ExactKeyword(row.Help)).ToList();
@@ -264,6 +265,8 @@ public sealed partial class StudioViewModel : ObservableObject
     }
     private void Refresh()
     {
+        results = null;
+        review = null;
         if (batch) return;
         foreach (string name in new[] { nameof(HasSource), nameof(NeedsSource), nameof(IsStart), nameof(HasIso), nameof(FileLabel), nameof(SourceTitle),
             nameof(SourceInfo), nameof(SourceButton), nameof(ShowInventoryList), nameof(ShowInventoryStart),
@@ -276,7 +279,11 @@ public sealed partial class StudioViewModel : ObservableObject
     {
         Query = "";
         Page = int.Parse(value);
-        if (Page == 1) ResetAppFilters();
+        if (Page == 1)
+        {
+            ResetAppFilters();
+            EnsureAppsVisible();
+        }
     }
     [RelayCommand] private void Clear() => Query = "";
     [RelayCommand] private void GoTo(ResultRow result)

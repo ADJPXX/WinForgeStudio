@@ -44,6 +44,7 @@ public sealed partial class StudioViewModel
         await RunAsync("Leitura do perfil", async ct =>
         {
             var profile = await Task.Run(() => StudioProfile.LoadAsync(path, ct), ct);
+            Log.Report(new("Perfil lido", $"{profile.Tweaks.Count} ajustes e serviços, {profile.Components.Count} componentes."));
             ct.ThrowIfCancellationRequested();
             if (profile.MigratedDiagnostics && !dialogs.Confirm(
                 "O perfil antigo usava o nível 1 de diagnóstico. O ajuste atual solicita o nível 0 nas edições que o aceitam. Deseja importar com esse ajuste?"))
@@ -67,7 +68,7 @@ public sealed partial class StudioViewModel
             // A prévia da edição de destino é independente da seleção atual até a confirmação.
             var scan = target == Primary ? inventory : null;
             bool advanced = profile.Components.Any(c => c.Kind != "Appx");
-            if (target != null && (scan == null || (advanced && scan.Other == null)))
+            if (profile.Components.Count > 0 && target != null && (scan == null || (advanced && scan.Other == null)))
                 scan = await ScanAsync(target, advanced, ct);
             var plan = profile.MatchComponents(scan?.Components ?? [], target == Primary && Unlock.Selected);
             warnings.AddRange(plan.Warnings);
@@ -77,16 +78,14 @@ public sealed partial class StudioViewModel
             if (profile.Setup.Partition) warnings.Add("Confirme novamente o apagamento do disco em Instalação antes de gerar a mídia.");
             if (profile.Setup.UserName.Length != 0) warnings.Add("Confira a senha da conta local em Instalação. Senhas ficam fora do perfil.");
 
-            var drivers = profile.Drivers.Where(d => Directory.Exists(d.Path)).ToArray();
-            var updates = profile.Updates.Where(File.Exists).ToArray();
+            var (drivers, updates, payload) = await Task.Run(() =>
+                (profile.Drivers.Where(d => Directory.Exists(d.Path)).ToArray(),
+                 profile.Updates.Where(File.Exists).ToArray(),
+                 Directory.Exists(profile.FeatureSource) ? profile.FeatureSource : null), ct);
             foreach (var item in profile.Drivers.Except(drivers)) warnings.Add("Pasta de drivers indisponível e ignorada. " + item.Path);
             foreach (var item in profile.Updates.Except(updates)) warnings.Add("Atualização indisponível e ignorada. " + item);
-            string? payload = profile.FeatureSource;
-            if (payload != null && !Directory.Exists(payload))
-            {
-                warnings.Add("Pasta de recursos indisponível e ignorada. " + payload);
-                payload = null;
-            }
+            if (profile.FeatureSource != null && payload == null)
+                warnings.Add("Pasta de recursos indisponível e ignorada. " + profile.FeatureSource);
             ct.ThrowIfCancellationRequested();
             if (warnings.Count != 0)
             {
@@ -134,7 +133,7 @@ public sealed partial class StudioViewModel
                 Page = 8;
                 Inspector = Guide.Presets;
             }
-            finally { batch = false; }
+            finally { batch = false; review = null; }
             Log.Report(new("Perfil restaurado", $"{path} • {Review.Count} alterações para revisar.", 100));
         });
     }

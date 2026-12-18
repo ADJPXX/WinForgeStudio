@@ -2,7 +2,7 @@
 
 ## Resultado da compilação e dos testes
 
-A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. A execução pelo VSTest usou o runtime .NET 10.0.15. A publicação autossuficiente inclui o .NET 8. A suíte passou tanto no VSTest quanto em execução adicional pelo xUnit no .NET 8.0.34. Em cada execução houve **768 testes aprovados, nenhuma falha e nenhum teste ignorado**. A compilação da solução foi concluída sem erros ou avisos. Veja o [relatório da auditoria](AUDITORIA.md) para os resultados de resiliência.
+A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. A execução pelo VSTest usou o runtime .NET 10.0.15. A publicação autossuficiente inclui o .NET 8. A suíte passou tanto no VSTest quanto em execução adicional pelo xUnit no .NET 8.0.34. Em cada execução houve **786 testes aprovados, nenhuma falha e nenhum teste ignorado**. A compilação da solução foi concluída sem erros ou avisos. Veja o [relatório da auditoria](AUDITORIA.md) para os resultados de resiliência.
 
 | Conjunto | Testes | Escopo |
 | --- | ---: | --- |
@@ -10,17 +10,18 @@ A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e al
 | MetadataTests | 245 | Contrato de cada ficha, distribuição, duplicatas, compatibilidade, busca, migração e exportação |
 | MediaTests | 36 | Argumentos e interpretação do DISM, proteções e mídia |
 | ImageAppsTests | 26 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
-| ImageWorkflowTests | 8 | Abertura, troca de edição, pesquisa, salvamento, restauração e revisão pelos comandos da interface |
+| ImageWorkflowTests | 10 | Escolha da edição antes da inspeção, cache por ISO, troca de mídia, pesquisa, salvamento e restauração do perfil |
 | ProfileReuseTests | 18 | Perfis antigos e atuais, gravação segura, arquivos ausentes ou alterados e correspondência entre mídias |
 | ProvisionTests | 30 | XML, argumentos de instalação e provisionamento |
 | SessionTests | 49 | Validação, sessões, recuperação e perfis |
 | ViewModelTests | 13 | Navegação inicial, catálogo sem imagem, pesquisa, seleções, XML e revisão |
 | ProcessRunnerTests | 10 | Processos reais, descendentes, falha de leitor, limites de saída e tempo |
 | MountProcessTests | 11 | Escopo dos auxiliares, pipes herdados, cancelamento, códigos de sucesso e erro |
-| OfflineRegistrySessionTests | 15 | Ordem de fechamento, tentativas de descarga, cancelamento e recuperação de hives |
+| OfflineRegistrySessionTests | 22 | Ordem de fechamento, tentativas de descarga, cancelamento, recuperação de hives, filtro WIM e bloqueio do instalador do OneDrive |
 | WimMountManagerTests | 35 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
 | ResilienceTests | 23 | Semáforos, fechamento, arquivos em uso, pastas e propagação de erros |
-| UiRecoveryTests | 4 | Comandos WPF, cancelamento, fechamento e histórico limitado |
+| UiRecoveryTests | 6 | Comandos WPF, cancelamento, fechamento, histórico limitado, persistência do log, falha de gravação e ocultação de senha |
+| WindowsIsoTests | 7 | Geração nativa, boot BIOS e UEFI, carregador sem confirmação, hash, cancelamento e critérios de inspeção de WIM |
 
 Para reproduzir a execução, use `.\build.ps1` na pasta da solução. O resultado detalhado fica em `artifacts\tests\WinForge.trx`. O VSTest pode informar que usou uma pasta temporária para seus arquivos auxiliares. O relatório TRX é gravado no caminho indicado pelo script.
 
@@ -71,6 +72,14 @@ Em 17 de dezembro de 2026, uma cópia de inspeção de índice 1 permaneceu em `
 
 Esse ensaio cobriu a recuperação da cópia temporária. A leitura completa de aplicativos e a criação de uma nova ISO ainda precisam de validação em mídia real.
 
+## Ensaios com arquivos temporários no Windows
+
+**DISM e Registro offline.** O teste elevado usou uma WIM pequena, hives de laboratório e um arquivo de texto chamado `OneDriveSetup.exe`. A primeira execução reproduziu uma falha ao validar a pasta `Windows` de uma montagem otimizada. A verificação tratava a marca do filtro WIM como se fosse um link externo. Depois da correção, o ensaio passou pela leitura com [`/Optimize /ReadOnly`](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-image-management-command-line-options-s14?view=windows-11), exportação, montagem para escrita, aplicação dos ajustes, descarga das hives, commit e reabertura. A nova leitura confirmou `DisableFileSyncNGSC = 1` e a ausência do instalador fictício. Ao final a montagem foi liberada. As permissões de arquivos de sistema de uma imagem Windows completa podem ser diferentes.
+
+**Geração de ISO sem o ADK.** O gravador integrado criou uma ISO de 4.299.292.672 bytes com arquivos de inicialização BIOS e UEFI, um arquivo oculto com acento no nome e um arquivo sintético de mais de 4 GiB no lugar de `install.wim`. A releitura confirmou o SHA-256. O Windows montou a mídia em modo de leitura e permitiu conferir o arquivo oculto e os últimos bytes do arquivo grande. Os testes automatizados também verificaram a estrutura El Torito e a correspondência dos bytes dos dois carregadores.
+
+**Desempenho.** Os testes de fluxo verificam quantas inspeções são solicitadas. Um perfil com remoções para a edição Pro pode abrir a ISO e consultar apenas a Pro, sem passar primeiro pela Home. Um perfil só de ajustes dispensa essa consulta. O tempo da primeira leitura ainda depende da mídia, do DISM, do armazenamento e dos filtros de arquivos.
+
 ## O que ainda precisa de homologação
 
-Nenhum WIM foi modificado para estes testes. Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 233 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.
+Os ensaios usaram uma WIM de laboratório e uma ISO sintética em etapas separadas. A geração de ponta a ponta com uma ISO oficial permanece pendente. Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 233 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.

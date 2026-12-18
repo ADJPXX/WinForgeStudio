@@ -129,10 +129,10 @@
        </StackPanel>
       </Button>
      </Border>
-     <Button Style="{StaticResource Quiet}" Command="{Binding AdkCommand}" ToolTip="Windows ADK • Abrir a página da Microsoft" AutomationProperties.Name="{Binding AdkStatus}">
+     <Button Style="{StaticResource Quiet}" Command="{Binding OpenLogsCommand}" ToolTip="Abrir a pasta dos logs automáticos" AutomationProperties.Name="Abrir logs">
       <StackPanel Orientation="Horizontal">
-       <local:Symbol NameKey="external" Width="17" Height="17"/>
-       <TextBlock Text="{Binding AdkStatus}" Width="143" Margin="11,0,0,0" Visibility="{DynamicResource ShowNav}"/>
+       <local:Symbol NameKey="folder" Width="17" Height="17"/>
+       <TextBlock Text="Abrir logs" Width="143" Margin="11,0,0,0" Visibility="{DynamicResource ShowNav}"/>
       </StackPanel>
      </Button>
     </StackPanel>
@@ -493,7 +493,7 @@
           <Button Content="Exportar WIM" Margin="7,0" IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="wim"/>
           <Button Content="Exportar ESD" IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="esd"/>
          </WrapPanel>
-         <TextBlock Text="A saída ISO requer a mídia original completa e o Windows ADK. WIM e ESD avulsos não incluem XML, boot ou programas." Style="{StaticResource Caption}" Margin="0,11,0,0"/>
+         <TextBlock Text="A ISO usa a mídia original e o gravador integrado do Windows. WIM e ESD avulsos não incluem XML, boot ou programas." Style="{StaticResource Caption}" Margin="0,11,0,0"/>
         </StackPanel>
        </Border>
        <TextBox Text="{Binding Product,Mode=OneWay}" IsReadOnly="True" Visibility="{Binding IsLoaded,Converter={StaticResource Vis}}" TextWrapping="Wrap" Foreground="{StaticResource Accent}" FontFamily="Consolas" Margin="0,0,0,10"/>

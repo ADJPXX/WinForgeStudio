@@ -20,6 +20,10 @@ public partial class MainWindow : Window
     private bool showDock = true;
     private bool overlayOpen;
     private bool onStart;
+    private bool scrollPending;
+    private string? lastXml;
+    private readonly DispatcherTimer xmlTimer = new(DispatcherPriority.Background)
+        { Interval = TimeSpan.FromMilliseconds(120) };
     private int lastView;
     private double layoutWidth;
     private double layoutHeight;
@@ -33,6 +37,11 @@ public partial class MainWindow : Window
         Workbench.SizeChanged += (_, e) => ApplyLayout(e.NewSize.Width, e.NewSize.Height);
         ApplyLayout(Width, Height - 32);
         Loaded += async (_, _) => await model.InitializeAsync();
+        xmlTimer.Tick += (_, _) =>
+        {
+            xmlTimer.Stop();
+            if (model.View == 5) RenderXml();
+        };
         model.FocusRequested += title => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollTo(title));
         model.PropertyChanged += (_, e) =>
         {
@@ -42,11 +51,26 @@ public partial class MainWindow : Window
                 overlayOpen = false;
                 ApplyLayout(layoutWidth, layoutHeight);
             }
-            if (e.PropertyName is nameof(model.View) or nameof(model.Xml) && model.View == 5) RenderXml();
+            if (e.PropertyName == nameof(model.View))
+            {
+                xmlTimer.Stop();
+                if (model.View == 5) RenderXml();
+            }
+            else if (e.PropertyName == nameof(model.Xml) && model.View == 5)
+            {
+                xmlTimer.Stop();
+                xmlTimer.Start();
+            }
         };
         model.Log.Lines.CollectionChanged += (_, _) =>
         {
-            if (model.Log.Expanded && model.Log.Lines.Count != 0) ConsoleLines.ScrollIntoView(model.Log.Lines[^1]);
+            if (!model.Log.Expanded || scrollPending) return;
+            scrollPending = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                scrollPending = false;
+                if (model.Log.Expanded && model.Log.Lines.Count != 0) ConsoleLines.ScrollIntoView(model.Log.Lines[^1]);
+            });
         };
     }
 
@@ -248,9 +272,12 @@ public partial class MainWindow : Window
 
     private void RenderXml()
     {
+        var xml = model.Xml;
+        if (lastXml == xml) return;
+        lastXml = xml;
         var offset = XmlPreview.VerticalOffset;
         var paragraph = new Paragraph { Margin = new Thickness(0) };
-        foreach (Match token in Regex.Matches(model.Xml, """<!--[\s\S]*?-->|</?[\w:?-]+|"[^"]*"|[^<"]+|."""))
+        foreach (Match token in Regex.Matches(xml, """<!--[\s\S]*?-->|</?[\w:?-]+|"[^"]*"|[^<"]+|."""))
         {
             var brush = token.Value.StartsWith('<') ? Brushes.LightSkyBlue :
                 token.Value.StartsWith('"') ? Brushes.LightSalmon : Brushes.Gainsboro;
@@ -268,6 +295,7 @@ public partial class MainWindow : Window
         if (model.CanCancel && MessageBox.Show("Cancelar o trabalho e aguardar a limpeza?", Title,
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         stopping = true;
+        xmlTimer.Stop();
         IsEnabled = false;
         await model.CloseAsync();
         stopped = true;

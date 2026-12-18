@@ -21,11 +21,13 @@ O perfil guarda as escolhas de edições, remoções, ajustes, serviços, instal
 ## Executar
 
 1. Abra `WinForge.Studio.exe` em Windows x64. O executável publicado inclui o runtime do .NET 8 e solicita elevação pelo UAC. Esta compilação local não tem assinatura digital. Confira a origem e o SHA-256 ou compile a partir do código.
-2. Para gerar uma ISO, instale o componente **Ferramentas de Implantação** do [Windows ADK](https://learn.microsoft.com/pt-br/windows-hardware/get-started/adk-install). Se o WinForge não encontrar o `oscdimg.exe`, use **Instalar ADK** na barra lateral para abrir a página oficial. O kit, o Windows e os programas de terceiros não são redistribuídos aqui.
+2. A geração de ISO usa o gravador UDF integrado ao Windows. **O Windows ADK é opcional.** O WinForge usa os arquivos de inicialização da mídia e pode recorrer ao `oscdimg.exe` se a API do Windows falhar e o programa já estiver instalado.
 3. Em **Imagem**, abra uma ISO oficial ou um WIM/ESD. A edição principal recebe a manutenção e passa ao índice 1. Edições adicionais marcadas mantêm o conteúdo interno. A escolha de programas e o XML são comuns à ISO.
-4. Em [**Apps da ISO**](docs/aplicativos.png), veja os aplicativos da edição. A leitura é automática na abertura e na troca de edição. Marque apenas o que deseja remover. Use **Ver catálogo** para consultar fichas sem detecção confirmada e **Ler recursos e pacotes** para consultar as outras categorias.
+4. Em [**Apps da ISO**](docs/aplicativos.png), veja os aplicativos da edição. A leitura começa ao entrar nessa tela ou importar um perfil que exija a conferência dos componentes. O WinForge reaproveita o inventário da edição na mesma sessão da ISO. Marque apenas o que deseja remover. Use **Ver catálogo** para consultar fichas sem detecção confirmada e **Ler recursos e pacotes** para consultar as outras categorias.
 5. Em **Construir**, revise as opções, escolha um nome de saída novo e acompanhe o console. Para converter formatos sem instalar programas ou automatizar o Setup, use **Exportar WIM** ou **Exportar ESD**. Para criar mídia inicializável, use uma ISO como origem e selecione **Gerar ISO**.
 6. Teste a saída em uma VM com disco vazio antes do uso em hardware. Guarde a ISO original e o perfil JSON para conseguir reproduzir o processo.
+
+**Diagnóstico** — Use **Abrir logs** na barra lateral. Cada execução cria um arquivo em `%LOCALAPPDATA%\WinForge\Logs`, com etapas, duração e falhas. Revise os caminhos e nomes de arquivos antes de compartilhá-lo.
 
 > **Atenção** — o particionamento GPT automático instrui o instalador a apagar o disco escolhido no computador de destino. Ele começa desligado e exige confirmação digitada. A senha da conta local entra em texto legível no XML da mídia. Use uma senha temporária exclusiva e proteja a ISO. A prévia e o JSON não revelam essa senha. Revise todos os instaladores, scripts e argumentos importados.
 

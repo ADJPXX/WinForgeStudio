@@ -38,8 +38,36 @@ public class Dialogs
     public virtual void Info(string text) => MessageBox.Show(text, "WinForge Studio", MessageBoxButton.OK, MessageBoxImage.Information);
 }
 
-public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProgress>
+public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProgress>, IAsyncDisposable
 {
+    private SessionLog? disk;
+    private string? openError;
+    internal string? LogFile => disk?.FileName;
+    internal string? FileError => openError ?? disk?.Error;
+
+    internal static ConsoleModel StartSession(string? directory = null)
+    {
+        var model = new ConsoleModel();
+        try { model.disk = new SessionLog(directory ?? SessionLog.Folder); }
+        catch (Exception ex)
+        {
+            model.openError = ex.Message;
+            model.Report(new("Aviso", "Não foi possível abrir o log automático. " + ex.Message));
+        }
+        return model;
+    }
+
+    internal void RecordError(Exception ex)
+    {
+        // Não serializar argumentos, XML, perfil ou o conteúdo dos objetos de exceção.
+        disk?.Write($"{DateTime.Now:HH:mm:ss.fff}    {ex.GetType().Name} • 0x{ex.HResult:X8}    {ex.StackTrace}");
+        if (ex is AggregateException errors)
+            foreach (var error in errors.InnerExceptions) RecordError(error);
+        else if (ex.InnerException is { } inner) RecordError(inner);
+    }
+
+    public ValueTask DisposeAsync() => disk?.DisposeAsync() ?? ValueTask.CompletedTask;
+
     private readonly System.Windows.Threading.Dispatcher? dispatcher = Application.Current?.Dispatcher;
     private readonly object sync = new();
     private readonly Queue<(MediaProgress Item, string Line)> pending = new();
@@ -63,7 +91,8 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
         {
             if (value.Message.Length > 8192)
                 value = value with { Message = value.Message[..8192] + " [linha abreviada]" };
-            var line = $"{DateTime.Now:HH:mm:ss}    {value.Stage}    {value.Message}";
+            var line = $"{DateTime.Now:HH:mm:ss.fff}    {value.Stage}    {value.Message}";
+            disk?.Write(line);
             entries.Enqueue(line);
             characters += line.Length;
             while (characters > 4_000_000 || entries.Count > 25_000)
@@ -173,11 +202,12 @@ public sealed partial class StudioViewModel
             active = source;
             busy = true;
             NotifyOperations();
+            var timer = Stopwatch.StartNew();
             Log.Report(new(title, "Iniciando"));
             try
             {
                 await work(source.Token);
-                Log.Report(new("Pronto", title + " • concluído", 100));
+                Log.Report(new("Pronto", $"{title} • concluído em {timer.Elapsed.TotalSeconds:N1} s", 100));
             }
             catch (OperationCanceledException) when (source.IsCancellationRequested)
             {
@@ -185,12 +215,16 @@ public sealed partial class StudioViewModel
             }
             catch (Exception ex)
             {
-                Log.Report(new("Falha", ex.Message, 0));
+                string message = ex.Message;
+                if (setup.Password.Length > 0) message = message.Replace(setup.Password, "[oculto]");
+                Log.Report(new("Falha", $"{title} após {timer.Elapsed.TotalSeconds:N1} s • {message}", 0));
+                Log.RecordError(ex);
                 if (ex is AggregateException group)
                     foreach (var cause in group.Flatten().InnerExceptions)
-                        Log.Report(new("Detalhe da falha", cause.Message, 0));
+                        Log.Report(new("Detalhe da falha", setup.Password.Length == 0 ? cause.Message :
+                            cause.Message.Replace(setup.Password, "[oculto]"), 0));
                 Log.Expanded = true;
-                if (!closing) dialogs.Alert(ex.Message);
+                if (!closing) dialogs.Alert(message + LogLocation());
             }
         }
         finally
@@ -232,20 +266,29 @@ public sealed partial class StudioViewModel
         {
             Log.Report(new("Encerrando", "Liberando montagens e cópias temporárias."));
             await session.DisposeAsync();
+            Log.Report(new("Encerrado", "Sessão liberada."));
         }
         catch (Exception e)
         {
             Log.Report(new("Recuperação pendente", e.Message));
             dialogs.Alert("A recuperação continuará na próxima abertura.\n" + e.Message);
         }
-        finally { operation.Dispose(); }
+        finally
+        {
+            operation.Dispose();
+            await Log.DisposeAsync();
+        }
     }
 
+    private string LogLocation() => Log.FileError != null
+        ? "\n\nLog automático indisponível. Use Exportar log antes de fechar.\n" + Log.FileError
+        : Log.LogFile == null ? "" : "\n\nLog da sessão\n" + Log.LogFile;
+
     [RelayCommand]
-    private void Adk()
+    private void OpenLogs()
     {
-        // A página é aberta pelo navegador padrão do usuário. Não vincular o navegador ao job das ferramentas.
-        try { using var browser = Process.Start(new ProcessStartInfo("https://learn.microsoft.com/pt-br/windows-hardware/get-started/adk-install") { UseShellExecute = true }); }
+        if (Log.FileError != null) dialogs.Alert(LogLocation().Trim());
+        try { using var folder = Process.Start(new ProcessStartInfo(SessionLog.Folder) { UseShellExecute = true }); }
         catch (Exception ex) { dialogs.Alert(ex.Message); }
     }
 }

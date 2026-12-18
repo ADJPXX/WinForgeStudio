@@ -86,6 +86,12 @@ public sealed class WimMountManagerTests : IDisposable
             using var stream = new FileStream(Journal, FileMode.Open, FileAccess.Read, FileShare.None);
             Assert.Equal(record, JsonSerializer.Deserialize<MountRecord>(stream));
             Assert.Empty(Directory.GetFiles(workspace, "*.tmp"));
+            if (args[0] == "/Mount-Image")
+            {
+                Assert.Contains("/Optimize", args);
+                Assert.Contains("/CheckIntegrity", args);
+                Assert.Equal(!commit, args.Contains("/ReadOnly"));
+            }
             if (args[0] == "/Unmount-Image")
             {
                 Assert.Contains(commit ? "/Commit" : "/Discard", args);

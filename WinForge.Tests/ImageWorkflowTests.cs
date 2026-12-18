@@ -117,10 +117,56 @@ public sealed class ImageWorkflowTests : IDisposable
     }
 
     [Fact]
-    public async Task OpeningAndSwitchingEditionsScanOnlyAppsAndDoNotCarryOverOldPackageSelections()
+    public async Task ChoosingProInImageDoesNotMountHomeAndUsesCacheUntilRefreshOrChangeOfMedia()
     {
         await using var workflow = new Workflow(ProfilePath);
         var vm = workflow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        vm.Primary = vm.Editions.Single(e => e.Data == Pro);
+        Assert.Empty(workflow.Session.Reads);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.Idle) && vm.Idle) read.TrySetResult();
+        };
+        vm.NavigateCommand.Execute("1");
+        await read.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal((6, false), Assert.Single(workflow.Session.Reads));
+        vm.Page = 0;
+        vm.Primary = vm.Editions[0];
+        vm.Primary = vm.Editions[1];
+        vm.Page = 1;
+        Assert.Single(workflow.Session.Reads);
+        Assert.Contains(vm.ComponentList, c => c.Help.Id == OneDrive);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Equal(2, workflow.Session.Reads.Count);
+        await vm.OpenCommand.ExecuteAsync(null);
+        Assert.Equal((1, false), workflow.Session.Reads.Last());
+        Assert.Equal(3, workflow.Session.Reads.Count);
+    }
+
+    [Fact]
+    public async Task ProfileWithOnlySettingsDoesNotRequireAppInventory()
+    {
+        await new StudioProfile
+        {
+            Image = ProfileImage.Capture(Pro, [Pro], Setup),
+            Tweaks = { [OneDrive] = 0 }
+        }.SaveAsync(ProfilePath);
+        await using var workflow = new Workflow(ProfilePath);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await workflow.Model.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Empty(workflow.Session.Reads);
+        Assert.Equal(Pro, workflow.Model.Primary!.Data);
+        Assert.Equal(OneDrive, Assert.Single(workflow.Model.Review).Help.Id);
+    }
+
+    [Fact]
+    public async Task OpeningFromAppsAndSwitchingEditionsScanOnlyAppsAndDoNotCarryOverOldPackageSelections()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        vm.Page = 1;
         await vm.OpenCommand.ExecuteAsync(null);
         Assert.Equal(Home, vm.Primary?.Data);
         Assert.Equal((1, false), Assert.Single(workflow.Session.Reads));
@@ -144,6 +190,7 @@ public sealed class ImageWorkflowTests : IDisposable
     {
         await using var workflow = new Workflow(ProfilePath);
         var vm = workflow.Model;
+        vm.Page = 1;
         await vm.OpenCommand.ExecuteAsync(null);
         await workflow.SelectProAsync();
         vm.ComponentList.Single(c => c.Help.Id == OneDrive).Selected = true;
@@ -164,6 +211,7 @@ public sealed class ImageWorkflowTests : IDisposable
         await using (var original = new Workflow(ProfilePath))
         {
             var vm = original.Model;
+            vm.Page = 1;
             await vm.OpenCommand.ExecuteAsync(null);
             await original.SelectProAsync();
             vm.Editions.Single(e => e.Data == Home).Keep = true;
@@ -215,6 +263,7 @@ public sealed class ImageWorkflowTests : IDisposable
         }.SaveAsync(ProfilePath);
         await using var workflow = new Workflow(ProfilePath, newer: true);
         var vm = workflow.Model;
+        vm.Page = 1;
         await vm.OpenCommand.ExecuteAsync(null);
         var primary = vm.Primary;
         var boot = vm.Boot;
@@ -241,6 +290,7 @@ public sealed class ImageWorkflowTests : IDisposable
     {
         await using var workflow = new Workflow(ProfilePath);
         var vm = workflow.Model;
+        vm.Page = 1;
         await vm.OpenCommand.ExecuteAsync(null);
         Assert.Contains("Copilot", vm.InventoryNote);
         Assert.Contains("OneDrive", vm.InventoryNote);
@@ -310,6 +360,7 @@ public sealed class ImageWorkflowTests : IDisposable
         await new StudioProfile { Components = [new("Appx", Staged, false)] }.SaveAsync(ProfilePath);
         await using var workflow = new Workflow(ProfilePath);
         var vm = workflow.Model;
+        vm.Page = 1;
         await vm.OpenCommand.ExecuteAsync(null);
         var preview = vm.ComponentList.Single(c => c.Item is string id && id == Staged);
         Assert.False(preview.Available);

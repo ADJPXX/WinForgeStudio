@@ -58,7 +58,7 @@ public sealed class OfflineRegistry
         {
             current = Path.Combine(current, part);
             // A cópia do instalador do OneDrive pode não existir nesta arquitetura.
-            try { RejectLink(current); }
+            try { WimPath.CheckEntry(current); }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
         }
@@ -111,10 +111,23 @@ public sealed class OfflineRegistry
             var path = VerifiedPath(mount, $@"Windows\{folder}\OneDriveSetup.exe");
             if (File.Exists(path))
             {
-                var attributes = File.GetAttributes(path);
-                if ((attributes & FileAttributes.ReadOnly) != 0)
-                    File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
-                File.Delete(path);
+                progress.Report(new("OneDrive", $"Removendo {folder}\\OneDriveSetup.exe da imagem."));
+                try
+                {
+                    await Failure.RetrySharingAsync(() =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var attributes = File.GetAttributes(path);
+                        if ((attributes & FileAttributes.ReadOnly) != 0)
+                            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                        File.Delete(path);
+                    }).ConfigureAwait(false);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    throw new IOException($"O Windows negou a remoção de {folder}\\OneDriveSetup.exe da imagem. " +
+                        "A geração foi interrompida para evitar uma remoção incompleta do OneDrive. " + ex.Message, ex);
+                }
                 progress.Report(new("OneDrive", $"Instalador removido de {folder}."));
             }
         }
@@ -134,8 +147,26 @@ internal interface IHiveAccess
 
 internal sealed class WindowsHiveAccess(MediaEngine engine) : IHiveAccess
 {
-    public Task ExecuteAsync(string[] args, CancellationToken ct) =>
-        engine.RunAsync("reg.exe", args, args[0] == "load" ? "Carregando Registro" : "Liberando Registro", ct);
+    public async Task ExecuteAsync(string[] args, CancellationToken ct)
+    {
+        bool load = args[0] == "load";
+        string stage = load ? "Carregando Registro • " + Path.GetFileName(args[2]) : "Liberando Registro";
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await engine.RunAsync("reg.exe", args, stage, ct).ConfigureAwait(false);
+                return;
+            }
+            // Após o DISM, a liberação dos arquivos da hive pode levar alguns instantes.
+            // Nunca tentar uma segunda carga se o identificador já apareceu no Registro.
+            catch (InvalidOperationException ex) when (load && attempt < 3 && !Failure.HasUnconfirmedProcess(ex)
+                && !IsLoaded(args[1].Split('_')[1]))
+            {
+                await Task.Delay(250 << attempt, ct).ConfigureAwait(false);
+            }
+        }
+    }
 
     public bool IsLoaded(string token)
     {

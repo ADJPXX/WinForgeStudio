@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace WinForge.Core;
@@ -29,7 +30,7 @@ public sealed partial class MediaEngine
         "-bootdata:2#p0,e,bEtfsboot.com#pEF,e,bEfisys.bin", source, output
     ];
 
-    private static string UefiBootImage(string media, string tool, bool noPrompt)
+    private static string UefiBootImage(string media, bool noPrompt)
     {
         string file = noPrompt ? "efisys_noprompt.bin" : "efisys.bin";
         string embedded = Path.Combine(media, @"efi\microsoft\boot", file);
@@ -37,13 +38,19 @@ public sealed partial class MediaEngine
         // O ADK deve fornecer um carregador da mesma arquitetura da mídia, não da máquina local.
         string? arch = File.Exists(Path.Combine(media, @"efi\boot\bootx64.efi")) ? "amd64" :
             File.Exists(Path.Combine(media, @"efi\boot\bootia32.efi")) ? "x86" : null;
-        if (arch is not null)
+        if (arch == "amd64" && RuntimeInformation.OSArchitecture == Architecture.X64)
+        {
+            var system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                @"Boot\DVD\EFI\en-US", file);
+            if (File.Exists(system)) return system;
+        }
+        if (arch is not null && FindOscdimg() is { } tool)
         {
             string tools = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(tool)!, @"..\.."));
             string adk = Path.Combine(tools, arch, "Oscdimg", file);
             if (File.Exists(adk)) return adk;
         }
-        throw new FileNotFoundException($"Carregador UEFI {file} indisponível na mídia e no ADK. " +
+        throw new FileNotFoundException($"Carregador UEFI {file} indisponível. Confira a mídia de instalação. " +
                                         (noPrompt ? "Desmarque a opção de iniciar sem confirmação." : ""));
     }
 
@@ -54,66 +61,95 @@ public sealed partial class MediaEngine
         @"efi\microsoft\boot\bcd", @"efi\microsoft\boot\efisys.bin", @"sources\boot.wim"
     ];
 
+    internal static (string Bios, string Uefi) BootFiles(string media, bool noPrompt) =>
+        (ExistingFile(Path.Combine(media, @"boot\etfsboot.com"), ".com"), UefiBootImage(media, noPrompt));
+
     public Task<string> BuildIsoAsync(string mediaDir, string output, bool noPrompt, CancellationToken ct) =>
         Task.Run(async () =>
         {
             RequireAdmin();
-            mediaDir = Normalize(mediaDir);
-            if (!Paths.Equals(Path.GetExtension(output), ".iso") || IsInside(mediaDir, output))
-                throw new ArgumentException("Escolha uma saída .iso fora da pasta da mídia.", nameof(output));
-            output = Vacant(output);
-            ValidateMedia(mediaDir);
-            string tool = FindOscdimg() ?? throw new FileNotFoundException(
-                "Instale as Ferramentas de Implantação do Windows ADK (oscdimg.exe).");
-            long total = SafeFiles(mediaDir, ct).Sum(path => new FileInfo(path).Length);
-            CheckSpace(output, total + 64 * 1024 * 1024);
-            string bios = ExistingFile(Path.Combine(mediaDir, @"boot\etfsboot.com"), ".com");
-            string uefi = UefiBootImage(mediaDir, tool, noPrompt);
-            Report("Inicialização", $"BIOS • {bios} | UEFI • {uefi}");
+            return await MasterAsync(mediaDir, output, noPrompt, ct).ConfigureAwait(false);
+        }, ct);
 
-            // -bootdata e -yo não aceitam espaços ou delimitadores internos. Reservar uma
-            // pasta fora da árvore de origem e apontar os dois argumentos a nomes relativos.
-            string stage = Path.Combine(Path.GetDirectoryName(mediaDir)!, $".master-{Guid.NewGuid():N}");
-            string temp = Path.Combine(Path.GetDirectoryName(output)!, $".wf-{Guid.NewGuid():N}.iso");
-            CreateExclusiveDirectory(stage);
-            string biosCopy = Path.Combine(stage, "Etfsboot.com");
-            string uefiCopy = Path.Combine(stage, "Efisys.bin");
-            string order = Path.Combine(stage, "order.txt");
-            Exception? failure = null;
+    internal async Task<string> MasterAsync(string mediaDir, string output, bool noPrompt, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        mediaDir = Normalize(mediaDir);
+        if (!Paths.Equals(Path.GetExtension(output), ".iso") || IsInside(mediaDir, output))
+            throw new ArgumentException("Escolha uma saída .iso fora da pasta da mídia.", nameof(output));
+        output = Vacant(output);
+        ValidateMedia(mediaDir);
+        long total = SafeFiles(mediaDir, ct).Sum(path => new FileInfo(path).Length);
+        CheckSpace(output, total + 64 * 1024 * 1024);
+        var (bios, uefi) = BootFiles(mediaDir, noPrompt);
+        Report("Inicialização", $"BIOS • {bios} | UEFI • {uefi}");
+        string temp = Path.Combine(Path.GetDirectoryName(output)!, $".wf-{Guid.NewGuid():N}.iso");
+        Exception? failure = null;
+        try
+        {
+            string hash;
             try
             {
-                File.Copy(bios, biosCopy);
-                File.Copy(uefi, uefiCopy);
-                // Arquivo ANSI com quebra de linha final. Manter o bootstrap no início de mídias grandes.
-                File.WriteAllLines(order, BootOrder.Where(file => File.Exists(Path.Combine(mediaDir, file))), Encoding.ASCII);
-                await ExecuteAsync(tool, IsoArguments(mediaDir, temp), "Gerar ISO", ct, stage).ConfigureAwait(false);
-                string hash;
-                await using (var stream = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read,
-                                 131072, FileOptions.Asynchronous))
-                {
-                    ValidateBootCatalog(stream);
-                    Report("Inicialização", "Catálogo El Torito verificado • BIOS e UEFI.", 100);
-                    stream.Position = 0;
-                    hash = await HashAsync(stream, ct).ConfigureAwait(false);
-                }
-                ct.ThrowIfCancellationRequested();
-                File.Move(temp, output);
-                Report("SHA-256", hash, 100);
-                return hash;
+                Report("Gerar ISO", "Preparando mídia UDF com o Windows (IMAPI2).");
+                hash = WindowsIso.Write(mediaDir, bios, uefi, temp,
+                    n => Report("Gerar ISO", $"Gravação e SHA-256 • {n}%", n), ct);
             }
-            catch (Exception ex) { failure = ex; throw; }
-            finally
+            catch (COMException ex) when (!ct.IsCancellationRequested)
             {
-                await Failure.CleanupAsync(failure, async () =>
-                {
-                    var cleanup = Task.WhenAll(
-                        Failure.RetrySharingAsync(() => File.Delete(temp)),
-                        Failure.RetrySharingAsync(() => TemporaryTree.Delete(Path.GetDirectoryName(mediaDir)!, stage)));
-                    try { await cleanup.ConfigureAwait(false); }
-                    catch { throw cleanup.Exception!.Flatten(); }
-                }).ConfigureAwait(false);
+                Report("Gerar ISO", $"Falha do IMAPI2 (0x{ex.HResult:X8}) • {ex.Message}");
+                if (FindOscdimg() is not { } tool)
+                    throw new IOException($"O Windows não conseguiu criar a imagem UDF (0x{ex.HResult:X8}). {ex.Message}", ex);
+                await Failure.RetrySharingAsync(() => File.Delete(temp)).ConfigureAwait(false);
+                Report("Gerar ISO", "Usando o Oscdimg já instalado como alternativa.");
+                await RunOscdimgAsync(tool, mediaDir, temp, bios, uefi, ct).ConfigureAwait(false);
+                await using var input = File.OpenRead(temp);
+                hash = await HashAsync(input, ct).ConfigureAwait(false);
             }
-        }, ct);
+            using (var check = File.OpenRead(temp))
+            {
+                string sources = Path.Combine(mediaDir, "sources");
+                var install = new FileInfo(Path.Combine(sources, "install.wim"));
+                if (!install.Exists) install = new FileInfo(Path.Combine(sources, "install.esd"));
+                if (check.Length < install.Length + new FileInfo(Path.Combine(sources, "boot.wim")).Length)
+                    throw new InvalidDataException("A imagem de saída está incompleta.");
+                ValidateBootCatalog(check);
+            }
+            Report("Inicialização", "Catálogo El Torito verificado • BIOS e UEFI.", 100);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, output);
+            Report("SHA-256", hash, 100);
+            return hash;
+        }
+        catch (Exception ex) { failure = ex; throw; }
+        finally
+        {
+            await Failure.CleanupAsync(failure, () =>
+                Failure.RetrySharingAsync(() => File.Delete(temp))).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RunOscdimgAsync(string tool, string mediaDir, string temp, string bios, string uefi, CancellationToken ct)
+    {
+        // -bootdata e -yo exigem nomes sem espaços ou delimitadores.
+        string parent = Path.GetDirectoryName(mediaDir)!;
+        string stage = Path.Combine(parent, $".master-{Guid.NewGuid():N}");
+        CreateExclusiveDirectory(stage);
+        Exception? failure = null;
+        try
+        {
+            File.Copy(bios, Path.Combine(stage, "Etfsboot.com"));
+            File.Copy(uefi, Path.Combine(stage, "Efisys.bin"));
+            File.WriteAllLines(Path.Combine(stage, "order.txt"),
+                BootOrder.Where(file => File.Exists(Path.Combine(mediaDir, file))), Encoding.ASCII);
+            await ExecuteAsync(tool, IsoArguments(mediaDir, temp), "Gerar ISO", ct, stage).ConfigureAwait(false);
+        }
+        catch (Exception ex) { failure = ex; throw; }
+        finally
+        {
+            await Failure.CleanupAsync(failure, () =>
+                Failure.RetrySharingAsync(() => TemporaryTree.Delete(parent, stage))).ConfigureAwait(false);
+        }
+    }
 
     internal async Task<string> HashAsync(Stream stream, CancellationToken ct)
     {
@@ -130,7 +166,7 @@ public sealed partial class MediaEngine
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    /// <summary>Verificação estrutural da saída dual do Oscdimg. Não substitui um boot de teste.</summary>
+    /// <summary>Verificação estrutural da saída dual. Não substitui um boot de teste.</summary>
     internal static void ValidateBootCatalog(Stream stream)
     {
         const int sector = 2048;
@@ -151,7 +187,7 @@ public sealed partial class MediaEngine
         foreach (int entry in new[] { 32, 96 })
         {
             uint block = BinaryPrimitives.ReadUInt32LittleEndian(data[(entry + 8)..]);
-            if (data[entry] != 0x88 || data[entry + 1] != 0 || block == 0 || block * (long)sector >= stream.Length)
+            if (data[entry] != 0x88 || data[entry + 1] != 0 || block == 0 || block * (long)sector + Math.Max(1, (int)BinaryPrimitives.ReadUInt16LittleEndian(data[(entry + 6)..])) * 512L > stream.Length)
                 throw new InvalidDataException("Entrada BIOS ou UEFI inconsistente no catálogo de boot.");
         }
     }

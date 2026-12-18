@@ -219,12 +219,23 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         where T : class
     {
         EnsureReady();
+        var source = Current;
+        int selected = Order(source.Editions, index, [])[0];
+        // A extração de ISO já está dentro da área exclusiva e pode ser protegida
+        // pelo diário. Não criar outro WIM só para consultar um índice.
+        if (CanInspectInPlace(source, Job))
+        {
+            T? snapshot = null;
+            await engine.MountAsync(source.Install, selected, MountPath(), false,
+                async (dir, token) => snapshot = await read(dir, token), ct).ConfigureAwait(false);
+            return snapshot ?? throw new InvalidDataException("A inspeção da edição não retornou dados.");
+        }
         string temp = Path.Combine(Job, $"scan-{Guid.NewGuid():N}.wim");
         T? result = null;
         Exception? failure = null;
         try
         {
-            await engine.ExportAsync(Current.Install, temp, Order(Current.Editions, index, []), ct);
+            await engine.ExportAsync(source.Install, temp, [selected], ct);
             await engine.MountAsync(temp, 1, MountPath(), false,
                 async (dir, token) => result = await read(dir, token), ct);
             return result ?? throw new InvalidDataException("A inspeção da edição não retornou dados.");
@@ -232,6 +243,10 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         catch (Exception ex) { failure = ex; throw; }
         finally { await FinishAttemptAsync(failure, () => File.Delete(temp)).ConfigureAwait(false); }
     }
+
+    internal static bool CanInspectInPlace(ImageSource source, string workspace) =>
+        source.Media != null && Path.GetFullPath(source.Install).Equals(
+            Path.Combine(workspace, "Original", "sources", "install.wim"), StringComparison.OrdinalIgnoreCase);
 
     internal static bool HasMount(string folder) => WimMountManager.HasPending(folder) ||
         Directory.EnumerateFiles(folder, ".hive-*.lock").Any() ||
@@ -283,7 +298,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         foreach (var path in profile.Drivers.Select(d => d.Path).Concat(profile.Updates)) RequireExternalPath(path);
         if (profile.FeatureSource != null) RequireExternalPath(profile.FeatureSource);
         if (iso && source.Media == null) throw new InvalidDataException("A ISO de origem é necessária para os arquivos de boot.");
-        if (iso && MediaEngine.FindOscdimg() == null) throw new FileNotFoundException("Instale o recurso Deployment Tools do Windows ADK para gerar uma ISO.");
+        if (iso) _ = MediaEngine.BootFiles(source.Media!, profile.NoPrompt);
         if (!iso && (commands.Length > 0 || profile.Apps.Count > 0 || bootDrivers.Length > 0 || boot.Length > 0 ||
             edits.Length > tweaks.Sum(t => t.Edits.Length) || Provision.Xml(profile.Setup, arch, false).Length > 0))
             throw new InvalidOperationException("O arquivo avulso não inclui boot, comandos, programas ou autounattend.xml. Use a saída ISO ou retire essas opções.");

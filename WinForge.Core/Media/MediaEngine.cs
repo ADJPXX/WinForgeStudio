@@ -112,7 +112,7 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
             captureOutput: listing, mountLifetime: mountLifetime).ConfigureAwait(false);
         if (code != 0 && !(dism && code == 3010))
         {
-            string tail = registry ? "" : string.Join(Environment.NewLine,
+            string tail = string.Join(Environment.NewLine,
                 (stdout + stderr).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).TakeLast(8));
             string error = $"{stage} • {tool} retornou {code} (0x{code:X8}). {tail}".TrimEnd();
             if (dism && args.Contains("/Get-ProvisionedAppxPackages"))

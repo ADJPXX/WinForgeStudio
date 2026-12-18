@@ -12,10 +12,15 @@ public sealed partial class StudioViewModel
     private async Task OpenAsync()
     {
         if (!Idle || dialogs.Open(ImageFilter).FirstOrDefault() is not string path) return;
+        bool fromApps = View == 1;
         await RunAsync("Abrir imagem", async token =>
         {
             await OpenImageAsync(path, token);
-            await ReadAppsAsync(token);
+            if (fromApps)
+            {
+                Page = 1;
+                await ReadAppsAsync(token);
+            }
         });
     }
 
@@ -27,11 +32,13 @@ public sealed partial class StudioViewModel
             SetOptions(setup);
             FeatureSource = null;
         }
+        scans.Clear();
         Primary = Boot = null;
         Editions = Boots = [];
         Product = null;
         Query = "";
         Page = 0;
+        Log.Report(new("Origem", Path.GetFileName(path)));
         var result = await Task.Run(() => session.OpenAsync(path, token), token);
         Editions = result.Editions.Select(d => new EditionRow(d)).ToArray();
         foreach (var row in Editions) row.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Summary));
