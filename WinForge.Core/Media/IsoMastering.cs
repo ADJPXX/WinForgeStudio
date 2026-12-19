@@ -79,7 +79,7 @@ public sealed partial class MediaEngine
             throw new ArgumentException("Escolha uma saída .iso fora da pasta da mídia.", nameof(output));
         output = Vacant(output);
         ValidateMedia(mediaDir);
-        long total = SafeFiles(mediaDir, ct).Sum(path => new FileInfo(path).Length);
+        long total = SafeFiles(mediaDir, ct).Sum(file => file.Length);
         CheckSpace(output, total + 64 * 1024 * 1024);
         var (bios, uefi) = BootFiles(mediaDir, noPrompt);
         Report("Inicialização", $"BIOS • {bios} | UEFI • {uefi}");
@@ -112,7 +112,7 @@ public sealed partial class MediaEngine
                 if (!install.Exists) install = new FileInfo(Path.Combine(sources, "install.esd"));
                 if (check.Length < install.Length + new FileInfo(Path.Combine(sources, "boot.wim")).Length)
                     throw new InvalidDataException("A imagem de saída está incompleta.");
-                ValidateBootCatalog(check);
+                VerifyBootImages(check, bios, uefi, ct);
             }
             Report("Inicialização", "Catálogo El Torito verificado • BIOS e UEFI.", 100);
             ct.ThrowIfCancellationRequested();
@@ -167,15 +167,55 @@ public sealed partial class MediaEngine
     }
 
     /// <summary>Verificação estrutural da saída dual. Não substitui um boot de teste.</summary>
-    internal static void ValidateBootCatalog(Stream stream)
+    internal static void ValidateBootCatalog(Stream stream) => _ = ReadBootCatalog(stream);
+
+    // Um catálogo com checksum válido ainda pode apontar para dados errados, por
+    // exemplo para o carregador com confirmação quando o usuário escolheu o outro.
+    internal static void VerifyBootImages(Stream stream, string bios, string uefi, CancellationToken ct)
+    {
+        var (legacyStart, efiStart, legacySectors, efiSectors) = ReadBootCatalog(stream);
+        using var legacy = File.OpenRead(bios);
+        using var efi = File.OpenRead(uefi);
+        if (legacySectors != (legacy.Length + 511) / 512 || efiSectors != (efi.Length + 511) / 512)
+            throw new InvalidDataException("A contagem de setores do catálogo não corresponde ao tamanho dos carregadores BIOS e UEFI.");
+        if (legacy.Length == 0 || efi.Length == 0 || legacy.Length > stream.Length - legacyStart ||
+            efi.Length > stream.Length - efiStart ||
+            (legacyStart < efiStart + efi.Length && efiStart < legacyStart + legacy.Length))
+            throw new InvalidDataException("As imagens de inicialização da ISO estão vazias, incompletas ou sobrepostas.");
+        Compare(legacy, legacyStart, "BIOS");
+        Compare(efi, efiStart, "UEFI");
+
+        void Compare(FileStream expected, long start, string type)
+        {
+            stream.Position = start;
+            Span<byte> source = stackalloc byte[8192];
+            Span<byte> output = stackalloc byte[8192];
+            while (expected.Position < expected.Length)
+            {
+                ct.ThrowIfCancellationRequested();
+                int size = (int)Math.Min(source.Length, expected.Length - expected.Position);
+                expected.ReadExactly(source[..size]);
+                stream.ReadExactly(output[..size]);
+                if (!source[..size].SequenceEqual(output[..size]))
+                    throw new InvalidDataException($"O carregador {type} da ISO diverge da mídia selecionada.");
+            }
+        }
+    }
+
+    private static (long Legacy, long Efi, ushort LegacySectors, ushort EfiSectors) ReadBootCatalog(Stream stream)
     {
         const int sector = 2048;
+        if (stream.Length < 19L * sector)
+            throw new InvalidDataException("A ISO está truncada antes do catálogo de inicialização.");
         Span<byte> data = stackalloc byte[sector];
         stream.Position = 17L * sector;
         stream.ReadExactly(data);
         if (!data.StartsWith("\0CD001\u0001EL TORITO SPECIFICATION"u8))
             throw new InvalidDataException("O descritor de inicialização El Torito está ausente.");
-        stream.Position = sector * (long)BinaryPrimitives.ReadUInt32LittleEndian(data[71..]);
+        long catalog = sector * (long)BinaryPrimitives.ReadUInt32LittleEndian(data[71..]);
+        if (catalog < 18L * sector || catalog > stream.Length - sector)
+            throw new InvalidDataException("O catálogo de inicialização aponta para uma posição inválida.");
+        stream.Position = catalog;
         stream.ReadExactly(data);
         int sum = 0;
         for (int n = 0; n < 32; n += 2) sum += BinaryPrimitives.ReadUInt16LittleEndian(data[n..]);
@@ -184,11 +224,19 @@ public sealed partial class MediaEngine
         if (data[64] is not (0x90 or 0x91) || data[65] != 0xEF ||
             BinaryPrimitives.ReadUInt16LittleEndian(data[66..]) == 0)
             throw new InvalidDataException("O catálogo não contém uma seção UEFI.");
-        foreach (int entry in new[] { 32, 96 })
+        Span<long> starts = stackalloc long[2], ends = stackalloc long[2];
+        for (int i = 0; i < 2; i++)
         {
-            uint block = BinaryPrimitives.ReadUInt32LittleEndian(data[(entry + 8)..]);
-            if (data[entry] != 0x88 || data[entry + 1] != 0 || block == 0 || block * (long)sector + Math.Max(1, (int)BinaryPrimitives.ReadUInt16LittleEndian(data[(entry + 6)..])) * 512L > stream.Length)
+            int entry = i == 0 ? 32 : 96;
+            starts[i] = BinaryPrimitives.ReadUInt32LittleEndian(data[(entry + 8)..]) * (long)sector;
+            ends[i] = starts[i] + Math.Max(1, (int)BinaryPrimitives.ReadUInt16LittleEndian(data[(entry + 6)..])) * 512L;
+            if (data[entry] != 0x88 || data[entry + 1] != 0 || starts[i] < 18L * sector ||
+                ends[i] > stream.Length || (starts[i] <= catalog && ends[i] > catalog))
                 throw new InvalidDataException("Entrada BIOS ou UEFI inconsistente no catálogo de boot.");
         }
+        if (starts[0] < ends[1] && starts[1] < ends[0])
+            throw new InvalidDataException("As entradas BIOS e UEFI do catálogo de boot se sobrepõem.");
+        return (starts[0], starts[1], BinaryPrimitives.ReadUInt16LittleEndian(data[38..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(data[102..]));
     }
 }

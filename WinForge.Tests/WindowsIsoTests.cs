@@ -35,6 +35,10 @@ public sealed class WindowsIsoTests : IDisposable
         Assert.True(data.AsSpan().IndexOf("instalação de exemplo"u8) >= 0);
         int catalog = BitConverter.ToInt32(data, 17 * 2048 + 71) * 2048;
         MediaEngine.ValidateBootCatalog(new MemoryStream(data));
+        using var iso = new MemoryStream(data);
+        MediaEngine.VerifyBootImages(iso, Bios, Efi, default);
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            MediaEngine.VerifyBootImages(iso, Bios, Efi, new CancellationToken(true)));
         foreach (var (offset, path) in new[] { (32, Bios), (96, Efi) })
         {
             var entry = data.AsSpan(catalog + offset, 32);
@@ -42,12 +46,39 @@ public sealed class WindowsIsoTests : IDisposable
             int sector = BinaryPrimitives.ReadInt32LittleEndian(entry[8..]);
             Assert.Equal(original.Length, BinaryPrimitives.ReadUInt16LittleEndian(entry[6..]) * 512);
             Assert.True(data.AsSpan(sector * 2048, original.Length).SequenceEqual(original));
+            ushort sectors = BinaryPrimitives.ReadUInt16LittleEndian(entry[6..]);
+            BinaryPrimitives.WriteUInt16LittleEndian(entry[6..], 1);
+            Assert.Throws<InvalidDataException>(() => MediaEngine.VerifyBootImages(iso, Bios, Efi, default));
+            BinaryPrimitives.WriteUInt16LittleEndian(entry[6..], sectors);
+            int last = sector * 2048 + original.Length - 1;
+            data[last] ^= 0x80;
+            Assert.Throws<InvalidDataException>(() => MediaEngine.VerifyBootImages(iso, Bios, Efi, default));
+            data[last] ^= 0x80;
         }
     }
 
     private sealed class Observer(Action<MediaProgress> handle) : IProgress<MediaProgress>
     {
         public void Report(MediaProgress value) => handle(value);
+    }
+
+    [Fact]
+    public void NativeIsoIncludesFilesBeyondTheLegacyWindowsPathLimit()
+    {
+        string nested = Path.Combine(Media, "sources", new string('a', 85), new string('b', 85), new string('c', 60));
+        Directory.CreateDirectory(nested);
+        string payload = Path.Combine(nested, "conteúdo de instalação.bin");
+        Assert.True(payload.Length > 260);
+        var marker = RandomNumberGenerator.GetBytes(512);
+        File.WriteAllBytes(payload, marker);
+        string extraBoot = Path.Combine(nested, "efisys_noprompt.bin");
+        File.Copy(Efi, extraBoot);
+        var progress = new List<int>();
+        WindowsIso.Write(Media, Bios, extraBoot, Output, progress.Add, default);
+        Assert.Equal(100, progress.Last());
+        var data = File.ReadAllBytes(Output);
+        MediaEngine.ValidateBootCatalog(new MemoryStream(data));
+        Assert.True(data.AsSpan().IndexOf(marker) >= 0);
     }
 
     [Fact]
@@ -67,6 +98,26 @@ public sealed class WindowsIsoTests : IDisposable
         Assert.DoesNotContain(entries, e => e.Message.Contains("Oscdimg", StringComparison.OrdinalIgnoreCase));
         await Assert.ThrowsAsync<IOException>(() => engine.MasterAsync(Media, Output, false, default));
         Assert.Equal(hash, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Output))));
+    }
+
+    [Fact]
+    public async Task EmptyInstallImageIsRejectedBeforeStartingTheIsoWriter()
+    {
+        File.WriteAllBytes(Path.Combine(Media, "sources", "install.wim"), []);
+        var entries = new List<MediaProgress>();
+        var engine = new MediaEngine(new Observer(entries.Add));
+        await Assert.ThrowsAsync<InvalidDataException>(() => engine.MasterAsync(Media, Output, false, default));
+        Assert.Empty(entries);
+        Assert.False(File.Exists(Output));
+    }
+
+    [Fact]
+    public async Task AlternateDataStreamCannotBeUsedAsIsoDestination()
+    {
+        File.WriteAllText(Output, "preservar");
+        var engine = new MediaEngine();
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.MasterAsync(Media, Output + ":hidden.iso", false, default));
+        Assert.Equal("preservar", File.ReadAllText(Output));
     }
 
     [Fact]

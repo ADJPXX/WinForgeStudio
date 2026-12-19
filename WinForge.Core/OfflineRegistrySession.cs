@@ -8,6 +8,8 @@ namespace WinForge.Core;
 internal sealed class OfflineRegistrySession : IAsyncDisposable, IDisposable
 {
     private const int Attempts = 6;
+    private static readonly object finalizerGate = new();
+    private static Task finalizers = Task.CompletedTask;
     private readonly object gate = new();
     private readonly IHiveAccess access;
     private readonly IProgress<MediaProgress> progress;
@@ -33,6 +35,7 @@ internal sealed class OfflineRegistrySession : IAsyncDisposable, IDisposable
         ct.ThrowIfCancellationRequested();
         mount = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount));
         var workspace = Path.GetDirectoryName(mount) ?? throw new InvalidDataException("Montagem sem pasta de trabalho.");
+        WimMountManager.ValidateMount(workspace, mount);
         await RecoverAsync(workspace, access, progress).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var file = OfflineRegistry.VerifiedPath(mount, OfflineRegistry.HiveFile(kind));
@@ -135,12 +138,24 @@ internal sealed class OfflineRegistrySession : IAsyncDisposable, IDisposable
         }
     }
 
-    internal static Task ReleaseHandlesAsync() => Task.Run(static () =>
+    internal static Task ReleaseHandlesAsync()
     {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-    }).WaitAsync(TimeSpan.FromSeconds(10));
+        // WaitAsync limita a espera do chamador, mas não interrompe a thread que
+        // aguarda os finalizadores. Reutilize-a enquanto estiver bloqueada.
+        lock (finalizerGate)
+        {
+            if (finalizers.IsCompleted)
+            {
+                finalizers = Task.Run(static () =>
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                });
+            }
+            return finalizers.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
 
     private async Task UnloadAsync()
     {

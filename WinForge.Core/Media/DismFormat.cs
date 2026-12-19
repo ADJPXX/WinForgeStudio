@@ -16,13 +16,15 @@ internal static class DismFormat
         {
             int colon = line.IndexOf(':');
             if (colon <= 0) continue;
-            string key = line[..colon].Trim().Replace(" ", "").ToUpperInvariant();
+            string key = line[..colon].TrimStart('\uFEFF').Trim().Replace(" ", "").Replace("\t", "").ToUpperInvariant();
             if (key == start)
             {
                 if (fields is not null) yield return fields;
                 fields = new();
             }
-            fields?.TryAdd(key, line[(colon + 1)..].Trim());
+            if (fields != null && !fields.TryAdd(key, line[(colon + 1)..].Trim()) &&
+                key is "STATE" or "SIZE" or "VERSION" or "ARCHITECTURE")
+                throw new InvalidDataException($"O DISM informou o campo {key} mais de uma vez.");
         }
         if (fields is not null) yield return fields;
     }
@@ -45,13 +47,20 @@ internal static class DismFormat
 
     public static Edition Detail(string text)
     {
-        var fields = Blocks(text, "INDEX").Single();
+        var records = Blocks(text, "INDEX").Take(2).ToArray();
+        if (records.Length != 1)
+            throw new InvalidDataException("A consulta da edição deve retornar um único índice.");
+        var fields = records[0];
         string version = Field(fields, "VERSION");
         if (version.Count(c => c == '.') == 2 && fields.TryGetValue("SERVICEPACKBUILD", out string? revision)
             && int.TryParse(revision, out _)) version += "." + revision;
-        string digits = Regex.Replace(Field(fields, "SIZE"), "[^0-9]", "");
-        return new(Index(fields["INDEX"]), Field(fields, "NAME"), version, Field(fields, "ARCHITECTURE"),
-            long.Parse(digits, CultureInfo.InvariantCulture));
+        string size = Field(fields, "SIZE");
+        if (size.EndsWith("bytes", StringComparison.OrdinalIgnoreCase)) size = size[..^5].TrimEnd();
+        // O separador de milhar varia com a configuração regional, inclusive via /English.
+        string digits = Regex.Replace(size, @"[\s.,'’]", "");
+        if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long bytes) || bytes <= 0)
+            throw new InvalidDataException("O tamanho da edição retornado pelo DISM é inválido.");
+        return new(Index(fields["INDEX"]), Field(fields, "NAME"), version, Field(fields, "ARCHITECTURE"), bytes);
     }
 
     public static MountedWim[] Mounts(string text)
@@ -111,9 +120,13 @@ internal static class DismFormat
             "Package" => "PACKAGEIDENTITY",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in Blocks(text, field))
         {
-            yield return Describe(kind, Field(row, field), Field(row, "STATE"));
+            string identity = Field(row, field);
+            if (!seen.Add(identity))
+                throw new InvalidDataException($"Identidade duplicada na lista {kind} do DISM. {identity}");
+            yield return Describe(kind, identity, Field(row, "STATE"));
         }
     }
 
@@ -190,10 +203,14 @@ internal static class DismCommands
         "Edge.Webview2.Platform", "Microsoft-Edge-WebView-FOD-Package"
     ];
 
+    private static bool IsPrintingFeature(Component item) => item.Kind == "Feature" &&
+        (item.Name.Equals("Printing-Foundation-Features", StringComparison.OrdinalIgnoreCase) ||
+         item.Name.Equals("Printing-Foundation-InternetPrinting-Client", StringComparison.OrdinalIgnoreCase));
+
     // Revalidar mesmo que o objeto venha de uma interface ou perfil que tenha removido a trava.
     public static bool Protected(Component item) =>
         item.Locked || !SafeId.IsMatch(item.Name) ||
-        Essential.Any(token => item.Name.Contains(token, StringComparison.OrdinalIgnoreCase)) ||
+        (!IsPrintingFeature(item) && Essential.Any(token => item.Name.Contains(token, StringComparison.OrdinalIgnoreCase))) ||
         item.Kind switch
         {
             "Appx" => item.State != "Provisioned" || !IsAppxId(item.Name),

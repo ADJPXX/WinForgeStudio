@@ -31,6 +31,17 @@ internal static class WimPath
 
     internal static bool IsWimTag(uint tag) => tag == WimTag;
 
+    internal static FileAttributes ValidateInstallerHandle(SafeFileHandle handle)
+    {
+        if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, out var data, (uint)Marshal.SizeOf<AttributeTag>()))
+            throw new IOException("Não foi possível verificar o instalador na imagem.",
+                new Win32Exception(Marshal.GetLastWin32Error()));
+        if ((data.Attributes & FileAttributes.Directory) != 0 ||
+            ((data.Tag != 0 || (data.Attributes & FileAttributes.ReparsePoint) != 0) && !IsWimTag(data.Tag)))
+            throw new IOException("A entrada do instalador é um diretório ou redirecionamento. Remoção bloqueada.");
+        return data.Attributes;
+    }
+
     internal static void CheckEntry(string path)
     {
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0) return;

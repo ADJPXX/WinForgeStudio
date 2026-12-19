@@ -31,8 +31,8 @@ public sealed partial class MediaEngine
 
     internal static MountedWim? FindOwned(IReadOnlyList<MountedWim> all, string mount, string image, int index)
     {
-        var match = all.SingleOrDefault(row => Paths.Equals(Normalize(row.Mount), Normalize(mount)));
-        if (match is not null && (!Paths.Equals(Normalize(match.Image), Normalize(image)) || match.Index != index))
+        var match = all.SingleOrDefault(row => SamePath(row.Mount, mount));
+        if (match is not null && (!SamePath(match.Image, image) || match.Index != index))
             throw new InvalidDataException($"Uma montagem diferente está usando {mount}. Nenhuma alteração foi feita.");
         return match;
     }

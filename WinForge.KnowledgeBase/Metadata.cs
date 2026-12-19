@@ -169,11 +169,24 @@ public static partial class Catalog
     };
 
     public static bool SupportsBuild(Help help, int build) =>
-        SupportsBuild(help.SupportedOS, build) && !(build > LastBuildFor(help.Id));
+        SupportsBuild(help.SupportedOS, build) && !(build > LastBuildFor(help.Id)) &&
+        (help.Id != "priv-managed-edge-uninstall" || build == 19045 || build >= 22631);
 
-    public static string CanonicalId(string id) =>
-        Tweaks.SingleOrDefault(t => t.Id == id || t.PreviousId == id)?.Id
-        ?? throw new InvalidDataException("Ajuste desconhecido: " + id);
+    private static readonly Lazy<Dictionary<string, TweakDefinition>> TweakIndex = new(() =>
+    {
+        var index = new Dictionary<string, TweakDefinition>(StringComparer.Ordinal);
+        foreach (var tweak in Tweaks)
+        {
+            index.Add(tweak.Id, tweak);
+            if (tweak.Id != tweak.PreviousId) index.Add(tweak.PreviousId, tweak);
+        }
+        return index;
+    });
+
+    public static TweakDefinition FindTweak(string id) =>
+        TweakIndex.Value.TryGetValue(id, out var item) ? item : throw new InvalidDataException("Ajuste desconhecido: " + id);
+
+    public static string CanonicalId(string id) => FindTweak(id).Id;
 
     public static string ExportJson() => JsonSerializer.Serialize(Entries.ToArray(), new JsonSerializerOptions
     {

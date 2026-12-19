@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using WinForge.Core;
 using WinForge.KnowledgeBase;
@@ -8,6 +9,137 @@ namespace WinForge.Tests;
 public sealed class OfflineRegistrySessionTests
 {
     private static readonly Edit Sample = new(Hive.Software, @"Policies\Example", "Enabled", 1);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkW(string link, string existing, nint security);
+
+    [Fact]
+    public async Task RegistryEditsRequireTheOwningMountBeforeReadingAnyHive()
+    {
+        using var lab = new Lab();
+        var owner = new MediaEngine();
+        var registry = new OfflineRegistry(owner, lab);
+        var other = new OfflineRegistry(new MediaEngine(), lab);
+        // Nenhum reg.exe é necessário mesmo se a validação regredir.
+        File.Delete(Path.Combine(lab.Mount, OfflineRegistry.HiveFile(Sample.Hive)));
+        await owner.RunMountedWorkAsync(lab.Mount, async (dir, ct) =>
+            await Assert.ThrowsAsync<InvalidOperationException>(() => other.ApplyAsync(dir, [Sample], false, ct)),
+            default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => registry.ApplyAsync(lab.Mount, [Sample], false, default));
+        Assert.Empty(lab.Markers);
+    }
+
+    [Fact]
+    public async Task InvalidMountCannotRecoverAnotherSessionsHive()
+    {
+        using var lab = new Lab();
+        lab.LegacyMarker(true);
+        string other = Directory.CreateDirectory(Path.Combine(lab.Workspace, "saida")).FullName;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            OfflineRegistrySession.OpenAsync(other, Hive.User, lab, lab, default));
+        Assert.Single(lab.Loaded);
+        Assert.Single(lab.Markers);
+        Assert.Empty(lab.Events);
+    }
+
+    [Fact]
+    public async Task OneDriveRemovalRequiresAnActiveMountInTheSameEngine()
+    {
+        using var lab = new Lab();
+        string file = Path.Combine(lab.Mount, @"Windows\System32\OneDriveSetup.exe");
+        File.WriteAllText(file, "instalador");
+        var owner = new MediaEngine();
+        var registry = new OfflineRegistry(owner, lab);
+        var other = new OfflineRegistry(new MediaEngine(), lab);
+        await owner.RunMountedWorkAsync(lab.Mount, async (dir, ct) =>
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => other.ApplyAsync(dir, [], true, ct));
+            Assert.True(File.Exists(file));
+        }, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => registry.ApplyAsync(lab.Mount, [], true, default));
+        Assert.Equal("instalador", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task OneDriveRemovalPreservesReadOnlyHardLinkInComponentStore()
+    {
+        using var lab = new Lab();
+        string installer = Path.Combine(lab.Mount, @"Windows\System32\OneDriveSetup.exe");
+        string other = Path.Combine(lab.Mount, @"Windows\WinSxS\Sample\OneDriveSetup.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllText(other, "componente compartilhado");
+        if (!CreateHardLinkW(installer, other, 0))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            File.SetAttributes(other, FileAttributes.ReadOnly);
+            using (var target = File.OpenHandle(installer))
+                Assert.True(File.GetAttributes(target).HasFlag(FileAttributes.ReadOnly));
+            await lab.Registry.ApplyAsync(lab.Mount, [], true, default);
+            Assert.False(Path.Exists(installer));
+            Assert.Equal("componente compartilhado", File.ReadAllText(other));
+            using var remaining = File.OpenHandle(other);
+            Assert.True(File.GetAttributes(remaining).HasFlag(FileAttributes.ReadOnly));
+        }
+        finally
+        {
+            if (File.Exists(other)) File.SetAttributes(other, FileAttributes.Normal);
+            if (File.Exists(installer)) File.SetAttributes(installer, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task OneDriveRemovalOnlyDeletesBothDesignatedInstallersInTheMount()
+    {
+        using var lab = new Lab();
+        string native = Path.Combine(lab.Mount, @"Windows\System32\OneDriveSetup.exe");
+        string wow = Path.Combine(lab.Mount, @"Windows\SysWOW64\OneDriveSetup.exe");
+        string unrelated = Path.Combine(lab.Mount, @"Windows\Temp\OneDriveSetup.exe");
+        string outside = Path.Combine(lab.Workspace, @"Windows\System32\OneDriveSetup.exe");
+        foreach (string file in new[] { native, wow, unrelated, outside })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, file);
+        }
+        await lab.Registry.ApplyAsync(lab.Mount, [], true, default);
+        Assert.False(Path.Exists(native));
+        Assert.False(Path.Exists(wow));
+        Assert.Equal(unrelated, File.ReadAllText(unrelated));
+        Assert.Equal(outside, File.ReadAllText(outside));
+    }
+
+    [Fact]
+    public async Task CancelledOneDriveRemovalPreservesTheInstallerDuringRetry()
+    {
+        using var lab = new Lab();
+        using var cts = new CancellationTokenSource();
+        string file = Path.Combine(lab.Mount, @"Windows\System32\OneDriveSetup.exe");
+        File.WriteAllText(file, "instalador");
+        Task apply;
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            apply = lab.Registry.ApplyAsync(lab.Mount, [], true, cts.Token);
+            Assert.False(apply.IsCompleted);
+            cts.Cancel();
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => apply);
+        Assert.Equal("instalador", File.ReadAllText(file));
+        Assert.DoesNotContain(lab.Messages, m => m.Contains("Instalador removido"));
+    }
+
+    [Fact]
+    public async Task OneDriveRemovalRejectsDirectoryWithInstallerName()
+    {
+        using var lab = new Lab();
+        string directory = Path.Combine(lab.Mount, @"Windows\System32\OneDriveSetup.exe");
+        Directory.CreateDirectory(directory);
+        string sentinel = Path.Combine(directory, "preservar.txt");
+        File.WriteAllText(sentinel, "preservar");
+        await Assert.ThrowsAnyAsync<IOException>(() => lab.Registry.ApplyAsync(lab.Mount, [], true, default));
+        Assert.Equal("preservar", File.ReadAllText(sentinel));
+        Assert.DoesNotContain(lab.Messages, m => m.Contains("Instalador removido"));
+    }
 
     [Fact]
     public async Task OneDriveRemovalRetriesTemporaryFileLocks()

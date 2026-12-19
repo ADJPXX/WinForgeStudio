@@ -51,15 +51,15 @@ public static partial class Provision
         return Path.Combine(folder, "winget.exe");
     }
 
-    private static async Task<string> DownloadAsync(Software app, string folder, IProgress<string> log, CancellationToken ct)
+    private static async Task<string> DownloadAsync(Software app, string folder, string? winget, IProgress<string> log, CancellationToken ct)
     {
         if (!Catalog.Any(c => c.Source == app.Source && c.Sha256 == app.Sha256))
             throw new ArgumentException("Origem externa ao catálogo.");
         log.Report("Baixando " + app.Name);
         if (app.Source.StartsWith(WingetPrefix, StringComparison.Ordinal))
         {
-            string tool = await WingetPath(ct).ConfigureAwait(false);
-            await RunDownloadTool(tool, DownloadArgs(app.Source, folder), log, ct).ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(winget);
+            await RunDownloadTool(winget, DownloadArgs(app.Source, folder), log, ct).ConfigureAwait(false);
             string[] files = Directory.EnumerateFiles(folder, "*", new EnumerationOptions
             {
                 RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint
@@ -70,11 +70,22 @@ public static partial class Provision
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(15));
-        var token = timeout.Token;
+        try { return await DownloadHttpsAsync(app, folder, log, timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Tempo limite excedido ao baixar {app.Name}. Confira a conexão e tente novamente.", ex);
+        }
+    }
+
+    private static async Task<string> DownloadHttpsAsync(Software app, string folder, IProgress<string> log, CancellationToken token)
+    {
+        const long limit = 200L * 1024 * 1024;
         using var response = await Client.GetAsync(app.Source, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps)
             throw new IOException("O servidor de download não usou HTTPS.");
+        long? expected = response.Content.Headers.ContentLength;
+        if (expected is > limit or 0) throw new IOException($"Tamanho inesperado no download de {app.Name}.");
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         string file = Path.Combine(folder, "download.exe");
         await using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true);
@@ -83,7 +94,7 @@ public static partial class Provision
         int count;
         while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
         {
-            if (output.Length + count > 200L * 1024 * 1024) throw new IOException("Download maior que o esperado.");
+            if (output.Length + count > limit) throw new IOException("Download maior que o esperado.");
             await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
             if (output.Length >= next * 1024L * 1024L)
             {
@@ -91,6 +102,8 @@ public static partial class Provision
                 next += 8;
             }
         }
+        if (output.Length == 0 || expected.HasValue && output.Length != expected.Value)
+            throw new IOException($"Download incompleto de {app.Name}.");
         return file;
     }
 }

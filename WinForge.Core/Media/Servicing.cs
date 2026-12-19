@@ -24,6 +24,8 @@ public sealed partial class MediaEngine
 
     private readonly ConcurrentDictionary<string, Session> _active = new(Paths);
 
+    internal void RequireActiveMount(string mount) => _ = RequireSession(mount);
+
     // Remover a sessão do índice impede novas entradas. A barreira também aguarda
     // operações que um callback de manutenção tenha iniciado sem aguardar.
     internal async Task RunMountedWorkAsync(string mountDir, Func<string, CancellationToken, Task> work, CancellationToken ct)
@@ -228,7 +230,7 @@ public sealed partial class MediaEngine
         {
             int total = 0;
             foreach (var file in SafeFiles(folder, ct))
-                if (Paths.Equals(Path.GetExtension(file), ".inf")) total++;
+                if (Paths.Equals(file.Extension, ".inf")) total++;
             return total;
         }, ct).ConfigureAwait(false);
         if (count == 0) throw new FileNotFoundException($"A pasta não contém drivers .inf. {folder}");
@@ -250,29 +252,31 @@ public sealed partial class MediaEngine
     }
 
     // O enumerador padrão inclui arquivos ocultos e de sistema, necessários para a mídia de instalação.
-    private static IEnumerable<string> SafeFiles(string root, CancellationToken ct)
+    // Aproveitar tamanho, atributos e datas que a enumeração já devolve. Não reabrir
+    // milhares de arquivos da ISO só para somar os tamanhos antes de copiá-los.
+    private static IEnumerable<FileInfo> SafeFiles(string root, CancellationToken ct)
     {
-        Stack<string> pending = new();
-        pending.Push(root);
+        Stack<DirectoryInfo> pending = new();
+        pending.Push(new DirectoryInfo(root));
         while (pending.TryPop(out var parent))
         {
             ct.ThrowIfCancellationRequested();
-            RejectLink(parent);
-            foreach (string entry in Directory.EnumerateFileSystemEntries(parent))
+            RejectLink(parent.FullName);
+            foreach (var entry in parent.EnumerateFileSystemInfos())
             {
                 ct.ThrowIfCancellationRequested();
-                var attributes = RejectLink(entry);
-                if (attributes.HasFlag(FileAttributes.Directory)) pending.Push(entry);
-                else yield return entry;
+                RejectLink(entry.FullName, entry.Attributes);
+                if (entry is DirectoryInfo directory) pending.Push(directory);
+                else yield return (FileInfo)entry;
             }
         }
     }
 
-    private static FileAttributes RejectLink(string path)
+    private static void RejectLink(string path) => RejectLink(path, File.GetAttributes(path));
+
+    private static void RejectLink(string path, FileAttributes attributes)
     {
-        var attributes = File.GetAttributes(path);
         if (attributes.HasFlag(FileAttributes.ReparsePoint))
             throw new IOException($"O caminho contém um link ou ponto de nova análise. {path}");
-        return attributes;
     }
 }

@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Text;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -185,11 +184,7 @@ public sealed partial class StudioViewModel
     {
         if (!Idle || dialogs.Save("Log UTF-8|*.log", "WinForge.log") is not string path) return;
         var lines = Log.Snapshot();
-        await RunAsync("Exportar log", ct =>
-        {
-            StudioSession.RequireExternalPath(path);
-            return File.WriteAllLinesAsync(path, lines, Encoding.UTF8, ct);
-        });
+        await RunAsync("Exportar log", ct => Task.Run(() => UserFiles.ExportLogAsync(path, lines, ct), ct));
     }
 
     internal async Task RunAsync(string title, Func<CancellationToken, Task> work)
@@ -217,12 +212,12 @@ public sealed partial class StudioViewModel
             {
                 string message = ex.Message;
                 if (setup.Password.Length > 0) message = message.Replace(setup.Password, "[oculto]");
-                Log.Report(new("Falha", $"{title} após {timer.Elapsed.TotalSeconds:N1} s • {message}", 0));
                 Log.RecordError(ex);
                 if (ex is AggregateException group)
                     foreach (var cause in group.Flatten().InnerExceptions)
                         Log.Report(new("Detalhe da falha", setup.Password.Length == 0 ? cause.Message :
                             cause.Message.Replace(setup.Password, "[oculto]"), 0));
+                Log.Report(new("Falha", $"{title} após {timer.Elapsed.TotalSeconds:N1} s • {message}", 0));
                 Log.Expanded = true;
                 if (!closing) dialogs.Alert(message + LogLocation());
             }
@@ -250,6 +245,7 @@ public sealed partial class StudioViewModel
         if (active is not { IsCancellationRequested: false } current) return;
         Log.Report(new("Cancelando", "Aguardando o encerramento das ferramentas e a liberação da imagem."));
         try { current.Cancel(); }
+        catch (ObjectDisposedException) when (!ReferenceEquals(current, active)) { }
         catch (AggregateException e) { Log.Report(new("Aviso de cancelamento", e.Message)); }
     }
 

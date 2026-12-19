@@ -8,8 +8,8 @@ namespace WinForge.UI;
 /// <summary>Disco de policarbonato com reflexos angulares sobre as trilhas da mídia.</summary>
 public sealed class OpticalDisc : FrameworkElement
 {
-    private const int WidthDip = 440, HeightDip = 365, Scale = 3;
-    private const float Radius = 224, Hole = .125f;
+    private const int WidthDip = 440, HeightDip = 262, Scale = 3;
+    private const float Radius = 217, Hole = .125f;
     private static readonly Lazy<BitmapSource> Surface = new(DrawSurface);
 
     public OpticalDisc()
@@ -17,8 +17,6 @@ public sealed class OpticalDisc : FrameworkElement
         IsHitTestVisible = false;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
     }
-
-    protected override Size MeasureOverride(Size availableSize) => new(WidthDip, HeightDip);
 
     protected override void OnRender(DrawingContext drawingContext) =>
         drawingContext.DrawImage(Surface.Value, new Rect(RenderSize));
@@ -29,20 +27,19 @@ public sealed class OpticalDisc : FrameworkElement
     {
         (float Angle, int Rgb)[] light =
         [
-            (-180, 0x424880), (-163, 0x252345), (-151, 0x433677),
-            (-144, 0x784DB3), (-140, 0x9855E7), (-135, 0xADC0FF),
-            (-131, 0xF2F6FF), (-125, 0xA0A1DF), (-115, 0x463C8D),
-            (-102, 0x1D1B3F), (-87, 0x3C3376), (-79, 0x7044BC),
-            (-73, 0xD394FD), (-69, 0xFFACDA), (-66, 0xFFEB96),
-            (-63, 0x8EFDC5), (-59, 0x5CD5FF), (-54, 0x536BEB),
-            (-46, 0x4B42AD), (-39, 0x3C2C86), (-26, 0x191632),
-            (-15, 0x201A3D), (3, 0x37356F), (20, 0xA6A7F7),
-            (29, 0xF5F6FF), (35, 0xCEC9FF), (43, 0x655EA0),
-            (55, 0x2B2B5D), (68, 0x191533), (86, 0x453B8E),
-            (98, 0x705EE5), (105, 0x7AB6FF), (111, 0xA4FBFF),
-            (115, 0xF4E2A3), (122, 0xFF89BF), (130, 0x9A64D3),
-            (141, 0x4C3787), (149, 0x272A57), (160, 0x5A5F9D),
-            (171, 0x7374B9), (180, 0x424880)
+            (-180, 0x5CA7F6), (-168, 0x3B63BD), (-156, 0x15376D),
+            (-144, 0x0B1F4E), (-138, 0x103587), (-131, 0x638AE1),
+            (-125, 0xC4EEFF), (-119, 0x64B3FF), (-110, 0x265DBA),
+            (-99, 0x13378B), (-85, 0x213A81), (-76, 0x4F54C3),
+            (-71, 0x9992FF), (-66, 0xFFB3E3), (-62, 0xFFE8BE),
+            (-57, 0x9AFFF1), (-51, 0x48CAFF), (-42, 0x327FE8),
+            (-29, 0x1A3887), (-14, 0x0F2559), (1, 0x172665),
+            (16, 0x4A62B8), (29, 0xCEDCFF), (35, 0x9DD8FF),
+            (45, 0x3A83E6), (60, 0x275AB1), (76, 0x17307E),
+            (94, 0x192866), (104, 0x3E50B8), (110, 0x997CF3),
+            (119, 0xF6AFDE), (124, 0xFFE0B5), (131, 0x97F4FF),
+            (138, 0x4BBFFF), (147, 0x3275D4), (157, 0x183C91),
+            (170, 0x2455AF), (180, 0x5CA7F6)
         ];
         var map = new Vector3[4096];
         for (int i = 0, p = 0; i < map.Length; i++)
@@ -60,19 +57,19 @@ public sealed class OpticalDisc : FrameworkElement
     private static BitmapSource DrawSurface()
     {
         const int width = WidthDip * Scale, height = HeightDip * Scale;
-        const float cos = .93358f, sin = .35837f, tilt = .752f;
-        const float thickness = 5 / (Radius * tilt);
+        const float tilt = .55f;
+        const float thickness = 6 / (Radius * tilt);
         var light = Spectrum();
         var pixels = new byte[width * height * 4];
 
         Parallel.For(0, height, new ParallelOptions { MaxDegreeOfParallelism = 4 }, y =>
         {
-            float dy = ((y + .5f) / Scale - 170.5f) / Radius;
+            float dy = ((y + .5f) / Scale - 120f) / Radius;
             for (int x = 0; x < width; x++)
             {
                 // Projeção inversa das duas faces para o plano do disco.
-                float dx = ((x + .5f) / Scale - 216) / Radius;
-                float u = cos * dx - sin * dy, v = (sin * dx + cos * dy) / tilt;
+                float u = ((x + .5f) / Scale - 220) / Radius;
+                float v = dy / tilt;
                 float r = MathF.Sqrt(u * u + v * v) / (1 + .065f * v);
                 if (r > 1.04f || r < Hole - .04f) continue;
                 float w = v - thickness;
@@ -92,14 +89,14 @@ public sealed class OpticalDisc : FrameworkElement
                 {
                     float depth = Math.Clamp((r - (r > 1 ? 1 : Hole)) / MathF.Max(.0001f, MathF.Abs(r - back)), -1, 1);
                     float edge = .1f + .35f * brightness + .7f * Band(MathF.Abs(depth), .75f, .09f);
-                    color = new Vector3(12, 12, 26) + metal * edge;
+                    color = new Vector3(8, 22, 63) + metal * edge;
                     opacity = .95f;
                 }
                 else if (r > .976f || r < .37f)
                 {
                     // Bordas polidas e anéis de prensagem transparentes.
                     float shine = .21f + .82f * brightness;
-                    var glass = new Vector3(60, 58, 97) + metal * .45f;
+                    var glass = new Vector3(35, 73, 130) + metal * .45f;
                     if (r < .247f)
                     {
                         color = glass * shine + new Vector3(30, 30, 45) * Band(r, .20f, .026f);
@@ -115,10 +112,10 @@ public sealed class OpticalDisc : FrameworkElement
                         color = Vector3.Lerp(glass, new Vector3(218, 219, 252), .23f) * shine;
                         if (r is < .254f or > .28f and < .285f or > .343f and < .351f or > .984f and < .991f)
                             color *= .32f;
-                        if (r is > .291f and < .341f) color = metal * .44f + new Vector3(24, 24, 40);
+                        if (r is > .291f and < .341f) color = metal * .44f + new Vector3(7, 19, 44);
                         float ring = Band(r, .264f, .007f) + Band(r, .347f, .002f)
                             + Band(r, .365f, .003f) + Band(r, .98f, .003f) + Band(r, .996f, .004f);
-                        color += new Vector3(171, 169, 187) * (ring * (.47f + brightness));
+                        color += new Vector3(132, 179, 208) * (ring * (.47f + brightness));
                     }
                 }
                 else

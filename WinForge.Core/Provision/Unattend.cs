@@ -10,6 +10,9 @@ public static partial class Provision
 {
     private static readonly XNamespace U = "urn:schemas-microsoft-com:unattend";
     private static readonly XNamespace Wcm = "http://schemas.microsoft.com/WMIConfig/2002/State";
+    private static readonly Lazy<HashSet<string>> RegionCodes = new(() =>
+        CultureInfo.GetCultures(CultureTypes.SpecificCultures)
+            .Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase));
     private const string ResetLogon = """reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /t REG_DWORD /d 0 /f""";
     private const string NroCommand = @"reg.exe add HKLM\SOFTWARE\" + Nro + " /v BypassNRO /t REG_DWORD /d 1 /f";
     private const string Runner = @"""%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned";
@@ -61,11 +64,10 @@ public static partial class Provision
             throw new ArgumentException("O nome do computador aceita até 15 letras ASCII, números e hífens internos. Não use somente números.");
         if (o.ComputerName.Length > 0 && o.UserName.Equals(o.ComputerName, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use nomes diferentes para o computador e para o usuário.");
-        var cultures = CultureInfo.GetCultures(CultureTypes.SpecificCultures);
         static bool Layout(string code) => Regex.IsMatch(code, @"\A[0-9a-fA-F]{4}:[0-9a-fA-F]{8}\z");
         foreach (var code in new[] { o.Language, o.Locale, Layout(o.Keyboard) ? "" : o.Keyboard })
         {
-            if (code.Length > 0 && !cultures.Any(c => c.Name.Equals(code, StringComparison.OrdinalIgnoreCase)))
+            if (code.Length > 0 && !RegionCodes.Value.Contains(code))
                 throw new ArgumentException("Confira idioma, formato e teclado. Use uma etiqueta de região como pt-BR.");
         }
         if (o.TimeZone.Length > 0 && !TimeZoneInfo.GetSystemTimeZones().Any(z => z.Id.Equals(o.TimeZone, StringComparison.OrdinalIgnoreCase)))

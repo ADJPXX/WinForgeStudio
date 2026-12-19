@@ -26,7 +26,30 @@ public sealed partial class StudioViewModel
 
     private async Task OpenImageAsync(string path, CancellationToken token)
     {
-        if (HasSource)
+        bool replacing = HasSource;
+        Log.Report(new("Origem", Path.GetFileName(path)));
+        ImageSource result;
+        try { result = await Task.Run(() => session.OpenAsync(path, token), token); }
+        catch
+        {
+            // Uma falha ao liberar a cópia anterior pode invalidar a sessão.
+            // Se ela continuar aberta, preserve também suas seleções e seu inventário.
+            if (replacing && !HasSource) ClearSource();
+            throw;
+        }
+        ClearSource();
+        Editions = result.Editions.Select(d => new EditionRow(d)).ToArray();
+        foreach (var row in Editions) row.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Summary));
+        Boots = result.Boot.Select(d => new EditionRow(d)).ToArray();
+        Boot = Boots.FirstOrDefault(b => b.Data.Index == 2) ?? Boots.FirstOrDefault();
+        Primary = Editions.First();
+        Inspector = Guide.Editions;
+        Filter();
+    }
+
+    private void ClearSource()
+    {
+        if (Primary != null)
         {
             setup.Password = setup.ConfirmErase = "";
             SetOptions(setup);
@@ -38,15 +61,6 @@ public sealed partial class StudioViewModel
         Product = null;
         Query = "";
         Page = 0;
-        Log.Report(new("Origem", Path.GetFileName(path)));
-        var result = await Task.Run(() => session.OpenAsync(path, token), token);
-        Editions = result.Editions.Select(d => new EditionRow(d)).ToArray();
-        foreach (var row in Editions) row.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Summary));
-        Boots = result.Boot.Select(d => new EditionRow(d)).ToArray();
-        Boot = Boots.FirstOrDefault(b => b.Data.Index == 2) ?? Boots.FirstOrDefault();
-        Primary = Editions.First();
-        Inspector = Guide.Editions;
-        Filter();
     }
 
     [RelayCommand] private void Payload() => FeatureSource = FeatureSource == null ? dialogs.Folder() : null;
@@ -99,14 +113,19 @@ public sealed partial class StudioViewModel
     [RelayCommand]
     private void UsePreset(ProfileRow? row)
     {
+        if (!Idle) return;
         if (row != null && !dialogs.Confirm($"Substituir os ajustes e serviços por “{row.Preset.Name}”?\n\n{row.Count}\n{row.Preset.Summary}")) return;
+        var ids = row?.Preset.Ids.ToHashSet(StringComparer.Ordinal);
         batch = true;
-        foreach (var t in Tweaks.Concat(Services))
+        try
         {
-            t.Mode = 2;
-            t.Selected = row?.Preset.Ids.Contains(((TweakDefinition)t.Item).Id) ?? false;
+            foreach (var t in Tweaks.Concat(Services))
+            {
+                t.Mode = 2;
+                t.Selected = ids?.Contains(((TweakDefinition)t.Item).Id) ?? false;
+            }
         }
-        batch = false;
+        finally { batch = false; }
         Inspector = row?.Help ?? Guide.Presets;
         Refresh();
     }
@@ -114,7 +133,8 @@ public sealed partial class StudioViewModel
     [RelayCommand(CanExecute = nameof(Idle))]
     private async Task GenerateAsync(string type)
     {
-        if (Primary == null || !Idle) return;
+        if (!Idle) return;
+        if (Primary == null) { dialogs.Alert("Abra uma imagem e selecione a edição principal."); return; }
         bool iso = type == "iso";
         string ext = iso ? "iso" : type == "esd" ? "esd" : "wim";
         var target = dialogs.Save($"{ext.ToUpperInvariant()}|*.{ext}", "WinForge." + ext);

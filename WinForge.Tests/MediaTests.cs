@@ -26,6 +26,29 @@ public sealed class MediaTests
     }
 
     [Theory]
+    [InlineData("-8 bytes")]
+    [InlineData("não informado")]
+    [InlineData("123 MB")]
+    [InlineData("9223372036854775808 bytes")]
+    public void InvalidSizeDoesNotBecomePlausibleMetadata(string size)
+    {
+        string text = $"Index: 4\nName: Pro\nVersion: 10.0.26100\nArchitecture: x64\nSize: {size}";
+        Assert.Throws<InvalidDataException>(() => DismFormat.Detail(text));
+    }
+
+    [Fact]
+    public void AmbiguousEditionAndComponentInformationFailClosed()
+    {
+        string item = "\uFEFFIndex: 4\nName: Pro\nVersion: 10.0.26100\nArchitecture: x64\nSize: 2\u202f560 bytes";
+        Assert.Equal(2560, DismFormat.Detail(item).SizeBytes);
+        Assert.Throws<InvalidDataException>(() => DismFormat.Detail(item + "\nIndex: 5"));
+        const string feature = "Feature Name: NetFx3\nState: Disabled";
+        Assert.Throws<InvalidDataException>(() => DismFormat.Components("Feature", feature + "\nState: Enabled").ToArray());
+        Assert.Throws<InvalidDataException>(() =>
+            DismFormat.Components("Feature", feature + "\nFeature Name: netfx3\nState: Disabled").ToArray());
+    }
+
+    [Theory]
     [InlineData("Index : 0")]
     [InlineData("Index : a")]
     [InlineData("Index : 1\nIndex : 1")]
@@ -162,6 +185,22 @@ public sealed class MediaTests
     }
 
     [Fact]
+    public async Task MediaCopyRejectsOverlapsBeforeCreatingFiles()
+    {
+        using var cancel = new CancellationTokenSource();
+        var engine = new MediaEngine();
+        var folder = Directory.CreateTempSubdirectory("WinForgeOverlap-");
+        try
+        {
+            string child = Path.Combine(folder.FullName, "copy");
+            await Assert.ThrowsAsync<IOException>(() => engine.CopyMediaAsync(folder.FullName, child, cancel.Token));
+            await Assert.ThrowsAsync<IOException>(() => engine.CopyMediaAsync(child, folder.FullName, cancel.Token));
+            Assert.Empty(folder.GetFileSystemInfos());
+        }
+        finally { folder.Delete(false); }
+    }
+
+    [Fact]
     public async Task MediaCopyPreservesHiddenFilesWithoutReadOnlyOrOverwrite()
     {
         var engine = new MediaEngine();
@@ -203,11 +242,21 @@ public sealed class MediaTests
     [Theory]
     [InlineData(@"C:\media", true)]
     [InlineData(@"C:\MEDIA\sources\boot.wim", true)]
+    [InlineData(@"\\?\C:\MEDIA\sources\install.wim", true)]
+    [InlineData(@"\\.\C:\media\out.iso", true)]
+    [InlineData(@"\\?\C:\media2\out.iso", false)]
     [InlineData(@"C:\media2\file.iso", false)]
     [InlineData(@"C:\media\..\out.iso", false)]
     [InlineData(@"D:\out.iso", false)]
     public void DestinationBoundaryIsSegmentAware(string path, bool result) =>
         Assert.Equal(result, MediaEngine.IsInside(@"C:\media", path));
+
+    [Fact]
+    public void ExtendedShareAndOrdinaryUncHaveTheSameBoundary()
+    {
+        Assert.True(MediaEngine.IsInside(@"\\server\share\media", @"\\?\UNC\server\share\media\file.iso"));
+        Assert.False(MediaEngine.IsInside(@"\\?\UNC\server\share\media", @"\\server\other\media\file.iso"));
+    }
 
     [Fact]
     public void IsoUsesRelativeBootFilesAndOrderedUdfLayout()
@@ -242,6 +291,16 @@ public sealed class MediaTests
         catalog[104] = 22;
         using var stream = new MemoryStream(bytes);
         MediaEngine.ValidateBootCatalog(stream);
+        foreach (byte block in new byte[] { 17, 20, 21, 32 })
+        {
+            catalog[104] = block;
+            Assert.Throws<InvalidDataException>(() => MediaEngine.ValidateBootCatalog(stream));
+        }
+        catalog[104] = 22;
+        catalog[38] = 5;
+        Assert.Throws<InvalidDataException>(() => MediaEngine.ValidateBootCatalog(stream));
+        catalog[38] = 0;
+        Assert.Throws<InvalidDataException>(() => MediaEngine.ValidateBootCatalog(new MemoryStream([])));
         foreach (int position in new[] { 65, 28, 32, 104 })
         {
             byte old = catalog[position];

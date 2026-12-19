@@ -16,11 +16,17 @@ internal static class ProcessRunner
     // CreateProcessW exige uma linha mutável. Aspas e barras seguem as regras do CRT do Windows.
     internal static StringBuilder CommandLine(string path, IReadOnlyList<string> args)
     {
+        // O limite de CreateProcessW inclui o terminador nulo. Rejeite antes da
+        // alocação e antes de enumerar os demais argumentos de uma linha inviável.
+        const int limit = 32766;
+        static ArgumentException TooLong() => new("A linha de comando excede o limite do Windows.");
+        if (path.Length > limit - 2) throw TooLong();
         if (!Path.IsPathFullyQualified(path) || path.Contains('"') || path.Contains('\0'))
             throw new ArgumentException("O executável precisa de um caminho absoluto válido.", nameof(path));
         var command = new StringBuilder().Append('"').Append(path).Append('"');
         foreach (string value in args)
         {
+            if (value.Length >= limit - command.Length) throw TooLong();
             if (value.Contains('\0')) throw new ArgumentException("Argumento inválido.", nameof(args));
             command.Append(' ');
             if (value.Length > 0 && value.IndexOfAny([' ', '\t', '"', '\r', '\n']) < 0)
@@ -38,8 +44,8 @@ internal static class ProcessRunner
                 slashes = 0;
             }
             command.Append('\\', 2 * slashes).Append('"');
+            if (command.Length > limit) throw TooLong();
         }
-        if (command.Length >= 32767) throw new ArgumentException("A linha de comando excede o limite do Windows.");
         return command;
     }
 

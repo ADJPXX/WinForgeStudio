@@ -11,6 +11,15 @@ internal static class WindowsIso
     private static extern void SHCreateStreamOnFileEx(string file, uint mode, uint attributes,
         [MarshalAs(UnmanagedType.Bool)] bool create, IStream? template, out IStream stream);
 
+    // AddTree também precisa do prefixo quando só um descendente ultrapassa MAX_PATH.
+    // O nome dentro da ISO permanece relativo à raiz, sem o prefixo do sistema de arquivos.
+    private static string ExtendedPath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (full.StartsWith(@"\\?\", StringComparison.Ordinal)) return full;
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+    }
+
     // A imagem e os streams COM permanecem no mesmo worker durante toda a escrita.
     // Nenhuma cópia de install.wim é preparada no diretório temporário do IMAPI.
     internal static string Write(string media, string bios, string efi, string destination,
@@ -28,7 +37,7 @@ internal static class WindowsIso
         object Boot(string file, int platform)
         {
             dynamic option = Create("IMAPI2FS.BootOptions");
-            SHCreateStreamOnFileEx(file, 0x20, 0, false, null, out var data);
+            SHCreateStreamOnFileEx(ExtendedPath(file), 0x20, 0, false, null, out var data);
             Track(data);
             option.PlatformId = platform;
             option.AssignBootImage(data);
@@ -47,7 +56,7 @@ internal static class WindowsIso
             image.BootImageOptionsArray = new object[] { Boot(bios, 0), Boot(efi, 0xEF) };
             dynamic root = Track((object)image.Root);
             ct.ThrowIfCancellationRequested();
-            root.AddTree(media, false);
+            root.AddTree(ExtendedPath(media), false);
             ct.ThrowIfCancellationRequested();
             dynamic result = Track((object)image.CreateResultImage());
             var input = (IStream)Track((object)result.ImageStream);

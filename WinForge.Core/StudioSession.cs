@@ -178,24 +178,61 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
 
     private async Task<ImageSource> OpenCoreAsync(string path, CancellationToken ct)
     {
+        path = Path.GetFullPath(path);
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".iso" or ".wim" or ".esd") ||
+            !File.Exists(path) || MediaEngine.IsInside(root, path))
+            throw new IOException("Escolha uma ISO, WIM ou ESD existente fora da área temporária.");
         await InitializeCoreAsync(ct).ConfigureAwait(false);
-        if (!File.Exists(path) || MediaEngine.IsInside(root, path)) throw new IOException("Escolha uma mídia externa à área temporária.");
-        await ResetAsync();
+        ct.ThrowIfCancellationRequested();
         string id = Guid.NewGuid().ToString("N");
-        job = Path.Combine(root, id);
+        string candidate = Path.Combine(root, id);
         var acl = new DirectorySecurity();
         acl.SetAccessRuleProtection(true, false);
         foreach (var identity in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(identity, null), FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        new DirectoryInfo(Job).Create(acl);
-        File.WriteAllText(Path.Combine(Job, ".winforge"), id);
+        new DirectoryInfo(candidate).Create(acl);
+        try
+        {
+            using var marker = File.Open(Path.Combine(candidate, ".winforge"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            marker.Write(System.Text.Encoding.ASCII.GetBytes(id));
+            marker.Flush(true);
+        }
+        catch (Exception error)
+        {
+            await Failure.CleanupAsync(error, () =>
+            {
+                File.Delete(Path.Combine(candidate, ".winforge"));
+                Directory.Delete(candidate, recursive: false);
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+            throw;
+        }
+
+        // O projeto anterior só é liberado depois que todos os índices novos foram lidos.
+        try
+        {
+            var next = await ReadSourceAsync(path, candidate, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            await ResetAsync().ConfigureAwait(false);
+            job = candidate;
+            return Source = next;
+        }
+        catch (Exception error)
+        {
+            await Failure.CleanupAsync(error, () => CleanAsync(candidate)).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<ImageSource> ReadSourceAsync(string path, string workspace, CancellationToken ct)
+    {
         string? media = null;
         string install = path;
         IReadOnlyList<Edition> boot = [];
         if (Path.GetExtension(path).Equals(".iso", StringComparison.OrdinalIgnoreCase))
         {
-            media = Path.Combine(Job, "Original");
+            media = Path.Combine(workspace, "Original");
             await engine.ExtractAsync(path, media, ct);
             string sources = Path.Combine(media, "sources");
             var images = new[] { "install.wim", "install.esd" }.Select(n => Path.Combine(sources, n)).Where(File.Exists).ToList();
@@ -204,7 +241,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
             boot = await engine.EditionsAsync(Path.Combine(sources, "boot.wim"), ct);
         }
         var editions = await engine.EditionsAsync(install, ct);
-        return Source = new(path, install, media, editions, boot);
+        return new(path, install, media, editions, boot);
     }
 
     public static int[] Order(IEnumerable<Edition> editions, int primary, IEnumerable<int> retain)
@@ -270,11 +307,20 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
     public static Component Match(ComponentChange change, IReadOnlyList<Component> inventory, bool advanced)
     {
         var item = inventory.SingleOrDefault(i => i.Kind == change.Kind && i.Name == change.Name);
+        return VerifyChange(change, item, advanced);
+    }
+
+    private static Component VerifyChange(ComponentChange change, Component? item, bool advanced)
+    {
         if (item == null || item.Locked || item.Active == change.Enable || (item.Kind == "Package" && !advanced) ||
             (change.Enable && item.Kind is not ("Feature" or "Capability")))
             throw new InvalidDataException($"Operação indisponível ou protegida. Atualize o inventário e confira {change.Name}.");
         return item;
     }
+
+    internal static bool NeedsInstallMount(StudioProfile profile, int registryEdits) =>
+        registryEdits != 0 || profile.Components.Count > 0 || profile.Drivers.Any(d => d.Install) ||
+        profile.Updates.Count > 0;
 
     private async Task<Product> BuildCoreAsync(BuildRequest request, CancellationToken ct)
     {
@@ -304,11 +350,24 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
             throw new InvalidOperationException("O arquivo avulso não inclui boot, comandos, programas ou autounattend.xml. Use a saída ISO ou retire essas opções.");
         var apps = await profile.ResolveAppsAsync(ct);
         Provision.Validate(profile.Setup, apps, commands);
+        if (iso) Provision.ValidateMedia(source.Media!, arch, apps, apps.Length > 0 || commands.Length > 0);
         if (profile.Setup.Partition && profile.NoPrompt)
             throw new InvalidOperationException("Mantenha a confirmação de boot UEFI ao usar o apagamento automático de disco.");
         if (profile.Drivers.Any(d => !Directory.Exists(d.Path)) || profile.Updates.Any(p => !File.Exists(p)))
             throw new FileNotFoundException("Confira as pastas de drivers e os pacotes de atualização.");
-        MediaEngine.CheckSpace(Job, Math.Max(6 * GiB, new FileInfo(source.Install).Length * (esd ? 3 : 2)));
+        if (profile.FeatureSource != null && profile.Components.Any(c => c.Enable) && !Directory.Exists(profile.FeatureSource))
+            throw new DirectoryNotFoundException("A pasta de recursos selecionada não está mais disponível.");
+        if (iso && (boot.Length != 0 || bootDrivers.Length != 0) && !source.Boot.Any(b => b.Index == request.BootIndex))
+            throw new InvalidDataException("Selecione o índice do Windows Setup.");
+        bool serviceInstall = NeedsInstallMount(profile, edits.Length);
+        // ExportAsync já usa um temporário no volume de destino, verifica os índices e publica por renomeação.
+        if (!iso && !serviceInstall)
+        {
+            Report("Exportando os índices selecionados diretamente para o formato de saída.");
+            await engine.ExportAsync(source.Install, output, indexes, ct).ConfigureAwait(false);
+            return new(output, "");
+        }
+        MediaEngine.CheckSpace(Job, Math.Max(6 * GiB, new FileInfo(source.Install).Length * (esd && serviceInstall ? 3 : 2)));
         string temp = Path.Combine(Job, "build-" + Guid.NewGuid().ToString("N"));
         MediaEngine.CreateExclusiveDirectory(temp);
         Exception? failure = null;
@@ -316,12 +375,12 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         {
             string media = Path.Combine(temp, "DVD");
             string work = Path.Combine(temp, "edit.wim");
+            string final = iso ? Path.Combine(media, "sources", esd ? "install.esd" : "install.wim") : output;
             if (iso)
             {
                 await CopyMediaAsync(source.Media!, media, source.Install, ct);
                 if (boot.Length != 0 || bootDrivers.Length != 0)
                 {
-                    if (!source.Boot.Any(b => b.Index == request.BootIndex)) throw new InvalidDataException("Selecione o índice do Windows Setup.");
                     await engine.MountAsync(Path.Combine(media, "sources", "boot.wim"), request.BootIndex, MountPath(), true,
                         async (dir, token) =>
                         {
@@ -330,8 +389,8 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
                         }, ct);
                 }
             }
-            await engine.ExportAsync(source.Install, work, indexes, ct);
-            if (edits.Length > 0 || profile.Components.Count > 0 || profile.Drivers.Any(d => d.Install) || profile.Updates.Count > 0)
+            await engine.ExportAsync(source.Install, serviceInstall ? work : final, indexes, ct);
+            if (serviceInstall)
             {
                 await engine.MountAsync(work, 1, MountPath(), true, async (dir, token) =>
                 {
@@ -340,9 +399,12 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
                     if (profile.Components.Count > 0)
                     {
                         var inventory = await engine.InventoryAsync(dir, profile.Components.Select(c => c.Kind), token);
-                        foreach (var change in profile.Components.Distinct())
+                        var lookup = inventory.ToDictionary(item => (item.Kind, item.Name));
+                        // Validar o lote inteiro contra a leitura atual antes da primeira remoção.
+                        var changes = profile.Components.Select(change => (Change: change,
+                            Item: VerifyChange(change, lookup.GetValueOrDefault((change.Kind, change.Name)), request.AllowPackages))).ToArray();
+                        foreach (var (change, item) in changes)
                         {
-                            var item = Match(change, inventory, request.AllowPackages);
                             if (change.Enable)
                             {
                                 var payload = profile.FeatureSource;
@@ -359,16 +421,10 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
                     var removeFiles = tweaks.Any(t => t.TechnicalImplementation.RemoveFiles is { Length: > 0 });
                     await engine.WithMountedImageAsync(dir, () => Registry.ApplyAsync(dir, edits, removeFiles, token), token);
                 }, ct);
-            }
-            if (!iso)
-            {
-                await engine.ExportAsync(work, output, Enumerable.Range(1, indexes.Length), ct);
-                return new(output, "");
-            }
-            string final = Path.Combine(media, "sources", esd ? "install.esd" : "install.wim");
-            if (esd || edits.Length != 0 || profile.Components.Count != 0 || profile.Updates.Count != 0 || profile.Drivers.Any(d => d.Install))
+                // Reexportar após o commit remove do contêiner os dados que perderam referência.
                 await engine.ExportAsync(work, final, Enumerable.Range(1, indexes.Length), ct);
-            else File.Move(work, final);
+            }
+            if (!iso) return new(output, "");
             await Provision.WriteAsync(media, profile.Setup, arch, apps, commands, new Forwarder(Report), ct);
             return new(output, await engine.BuildIsoAsync(media, output, profile.NoPrompt, ct));
         }

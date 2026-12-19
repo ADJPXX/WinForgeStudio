@@ -57,7 +57,7 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         }
     }
 
-    private static void ValidateMount(string workspace, string mount)
+    internal static void ValidateMount(string workspace, string mount)
     {
         string name = Path.GetFileName(mount);
         if (!Paths.Equals(Path.GetDirectoryName(mount), workspace) ||
@@ -125,7 +125,12 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         MountRecord record;
         try
         {
-            record = await JsonSerializer.DeserializeAsync<MountRecord>(stream, cancellationToken: ct).ConfigureAwait(false)
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                document.RootElement.EnumerateObject().Any(property => !fields.Add(property.Name)))
+                throw new InvalidDataException("Diário de montagem ambíguo. " + path);
+            record = document.RootElement.Deserialize<MountRecord>()
                 ?? throw new InvalidDataException("Diário de montagem vazio. " + path);
         }
         catch (JsonException e) { throw new InvalidDataException("Diário de montagem corrompido. " + path, e); }
@@ -217,7 +222,8 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         var leftover = Directory.GetDirectories(workspace, "mount-*");
         // Um WIM de trabalho pode estar em uso em outro diretório, inclusive
         // quando o diário original foi removido. Validar antes da limpeza das cópias.
-        if (leftover.Length == 0 && !Directory.EnumerateDirectories(workspace, "build-*").Any() &&
+        if (leftover.Length == 0 && !Directory.EnumerateDirectories(workspace, "Original").Any() &&
+            !Directory.EnumerateDirectories(workspace, "build-*").Any() &&
             !Directory.EnumerateFiles(workspace, "scan-*.wim").Any()) return;
         foreach (string mount in leftover) ValidateMount(workspace, mount);
         await cleanup.RequireWorkspaceIdleAsync(workspace, ct).ConfigureAwait(false);

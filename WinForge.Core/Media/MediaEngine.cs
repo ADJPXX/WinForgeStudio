@@ -57,14 +57,31 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
     private static string Vacant(string path)
     {
         path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        string name = Path.GetFileName(path);
+        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            name.EndsWith('.') || name.EndsWith(' '))
+            throw new ArgumentException("Escolha um nome de destino válido, sem fluxo de dados alternativo.", nameof(path));
         if (Path.Exists(path)) throw new IOException($"O destino já existe. Selecione um caminho novo. {path}");
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new ArgumentException("Destino inválido."));
         return path;
     }
 
+    // Usada somente para comparação, sem substituir o caminho fornecido ao sistema de arquivos.
+    private static string Comparable(string value)
+    {
+        if (!value.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+            !value.StartsWith(@"\\.\", StringComparison.Ordinal)) return value;
+        if (value.AsSpan(4).StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + value[8..];
+        return value.Length >= 7 && char.IsAsciiLetter(value[4]) && value[5] == ':' && value[6] == '\\'
+            ? value[4..] : value;
+    }
+
+    internal static bool SamePath(string first, string second) =>
+        Paths.Equals(Normalize(Comparable(first)), Normalize(Comparable(second)));
+
     internal static bool IsInside(string root, string path)
     {
-        string relative = Path.GetRelativePath(root, path);
+        string relative = Path.GetRelativePath(Comparable(root), Comparable(path));
         return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(@"..\", StringComparison.Ordinal);
     }
 

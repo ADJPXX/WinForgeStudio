@@ -73,6 +73,7 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
         var candidates = Catalog.Packages.Where(p => p.Kind == "Appx").Select(p => p.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var app in apps) candidates.Remove(app.Name.Split('_', 2)[0]);
+        if (candidates.Count == 0) return;
 
         // Uma única passagem no primeiro nível. Ignorar pacotes de recursos, pastas fora do
         // catálogo e identidades já provisionadas, sem alterar ACLs ou seguir pontos de junção.
@@ -81,15 +82,17 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
         {
             ct.ThrowIfCancellationRequested();
             string id = Path.GetFileName(folder);
-            if (!DismCommands.IsAppxId(id)) continue;
+            int separator = id.IndexOf('_');
+            if (separator < 1 || !candidates.Contains(id[..separator]) || !DismCommands.IsAppxId(id)) continue;
             string[] parts = id.Split('_');
-            if (parts[3].Length != 0 || !candidates.Contains(parts[0])) continue;
+            if (parts[3].Length != 0) continue;
             try
             {
                 var file = OfflineRegistry.VerifiedPath(mount, $@"{relative}\{id}\AppxManifest.xml");
                 if (!MatchesManifest(file, parts, ct)) continue;
                 staged.Add(id);
                 candidates.Remove(parts[0]);
+                if (candidates.Count == 0) break;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
             {
@@ -113,10 +116,13 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
         if (ns is not ("http://schemas.microsoft.com/appx/manifest/foundation/windows10"
             or "http://schemas.microsoft.com/appx/2010/manifest" or "http://schemas.microsoft.com/appx/2013/manifest"))
             return false;
-        bool identity = false, application = false;
+        bool identity = false, application = false, inApplications = false;
         while (reader.Read())
         {
             ct.ThrowIfCancellationRequested();
+            if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Element or XmlNodeType.EndElement)
+                inApplications = reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == ns &&
+                    reader.LocalName == "Applications" && !reader.IsEmptyElement;
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != ns) continue;
             if (reader.Depth == 1 && reader.LocalName == "Identity")
             {
@@ -126,7 +132,8 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
                     || !string.IsNullOrEmpty(reader.GetAttribute("ResourceId"))) return false;
                 identity = true;
             }
-            if (reader.Depth == 2 && reader.LocalName == "Application") application = true;
+            if (inApplications && reader.Depth == 2 && reader.LocalName == "Application" &&
+                !string.IsNullOrWhiteSpace(reader.GetAttribute("Id"))) application = true;
         }
         return identity && application;
     }

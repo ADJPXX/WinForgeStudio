@@ -2,34 +2,48 @@
 
 ## Resultado da compilação e dos testes
 
-A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. A execução pelo VSTest usou o runtime .NET 10.0.15. A publicação autossuficiente inclui o .NET 8. A suíte passou tanto no VSTest quanto em execução adicional pelo xUnit no .NET 8.0.34. Em cada execução houve **786 testes aprovados, nenhuma falha e nenhum teste ignorado**. A compilação da solução foi concluída sem erros ou avisos. Veja o [relatório da auditoria](AUDITORIA.md) para os resultados de resiliência.
+A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. A execução pelo VSTest usou o runtime .NET 10.0.15. A publicação autossuficiente inclui o .NET 8. A suíte passou tanto no VSTest quanto em execução adicional pelo xUnit no .NET 8.0.34. Em cada execução houve **856 testes aprovados, nenhuma falha e nenhum teste ignorado**. A compilação da solução foi concluída sem erros ou avisos. Veja o [relatório da auditoria](AUDITORIA.md) para os resultados de resiliência.
 
 | Conjunto | Testes | Escopo |
 | --- | ---: | --- |
+| AuditRegressionTests | 23 | Perfis ambíguos, escrita atômica, caminhos estendidos, seleção de componentes, busca e exportação direta |
 | CatalogTests | 245 | Fichas, operações de Registro, serviços, componentes e perfis |
 | MetadataTests | 245 | Contrato de cada ficha, distribuição, duplicatas, compatibilidade, busca, migração e exportação |
-| MediaTests | 36 | Argumentos e interpretação do DISM, proteções e mídia |
-| ImageAppsTests | 26 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
-| ImageWorkflowTests | 10 | Escolha da edição antes da inspeção, cache por ISO, troca de mídia, pesquisa, salvamento e restauração do perfil |
+| MediaTests | 46 | Argumentos e interpretação do DISM, proteções e mídia |
+| ImageAppsTests | 27 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
+| ImageWorkflowTests | 11 | Escolha da edição antes da inspeção, cache por ISO, troca de mídia, pesquisa, salvamento e restauração do perfil |
 | ProfileReuseTests | 18 | Perfis antigos e atuais, gravação segura, arquivos ausentes ou alterados e correspondência entre mídias |
-| ProvisionTests | 30 | XML, argumentos de instalação e provisionamento |
+| ProvisionTests | 47 | XML, argumentos de instalação e provisionamento |
 | SessionTests | 49 | Validação, sessões, recuperação e perfis |
 | ViewModelTests | 13 | Navegação inicial, catálogo sem imagem, pesquisa, seleções, XML e revisão |
-| ProcessRunnerTests | 10 | Processos reais, descendentes, falha de leitor, limites de saída e tempo |
+| ProcessRunnerTests | 12 | Processos reais, descendentes, falha de leitor, limites de saída e tempo |
 | MountProcessTests | 11 | Escopo dos auxiliares, pipes herdados, cancelamento, códigos de sucesso e erro |
-| OfflineRegistrySessionTests | 22 | Ordem de fechamento, tentativas de descarga, cancelamento, recuperação de hives, filtro WIM e bloqueio do instalador do OneDrive |
-| WimMountManagerTests | 35 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
+| OfflineRegistrySessionTests | 29 | Encerramento, recuperação de hives, marcas WIM e remoção do OneDrive com bloqueios, cancelamento, hardlinks, diretórios e montagens de outra sessão |
+| WimMountManagerTests | 41 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
 | ResilienceTests | 23 | Semáforos, fechamento, arquivos em uso, pastas e propagação de erros |
 | UiRecoveryTests | 6 | Comandos WPF, cancelamento, fechamento, histórico limitado, persistência do log, falha de gravação e ocultação de senha |
-| WindowsIsoTests | 7 | Geração nativa, boot BIOS e UEFI, carregador sem confirmação, hash, cancelamento e critérios de inspeção de WIM |
+| WindowsIsoTests | 10 | Geração nativa, conteúdo em caminhos longos, boot BIOS e UEFI, carregador sem confirmação, hash, cancelamento e critérios de inspeção de WIM |
 
 Para reproduzir a execução, use `.\build.ps1` na pasta da solução. O resultado detalhado fica em `artifacts\tests\WinForge.trx`. O VSTest pode informar que usou uma pasta temporária para seus arquivos auxiliares. O relatório TRX é gravado no caminho indicado pelo script.
 
+Os testes de remoção usam arquivos temporários. O teste de preservação do arquivo compartilhado cria dois nomes para o mesmo arquivo em NTFS. Ambientes isolados que proíbem hardlinks podem recusar essa criação. O ensaio no Windows preservou o conteúdo e o atributo de somente leitura do segundo nome.
+
+## Desempenho da busca
+
+Foram comparados o pacote de fontes anterior e o código revisado em cópias WPF isoladas no mesmo computador, com .NET 8.0.34 e sem imagem carregada. Cada rodada atribuiu 100 consultas a `StudioViewModel.Query` e leu `Results.Count`. A sequência repetiu dez vezes os termos “telemetria”, “onedrive”, “impressora”, “câmera”, “disk”, “Store”, “xbox”, “windows”, “clipchamp” e “recall”. A primeira rodada serviu de aquecimento. A tabela apresenta a mediana das três rodadas seguintes, com tempo medido por `Stopwatch` e alocações por `GC.GetAllocatedBytesForCurrentThread`.
+
+| Versão | Tempo por 100 consultas | Bytes alocados na thread | Resultados acumulados |
+| --- | ---: | ---: | ---: |
+| Anterior | 289,09 ms | 52.738.680 | 3.670 |
+| Revisada | 4,51 ms | 156.840 | 3.670 |
+
+A medição cobre o processamento da busca após o aquecimento. O tempo de desenho da janela, de importação do JSON e de montagem por DISM fica fora desse ensaio. A igualdade das contagens é uma conferência adicional. Os testes de regressão verificam também a identidade de componentes com nomes repetidos.
+
 ## Interface adaptável
 
-O teste gráfico produziu 168 renderizações WPF com dados de exemplo, em processo isolado e sem abrir a janela de produção. Foram 21 estados em cada uma das oito áreas de conteúdo, de 634 × 501 a 2560 × 1400 unidades lógicas. A área de conteúdo exclui as bordas e a barra de título da janela. O tamanho mínimo da janela é de 650 × 540.
+O teste gráfico produziu 308 renderizações WPF com dados de exemplo, em processo isolado e sem abrir a janela de produção. Foram 22 estados em cada uma das 14 áreas de conteúdo, de 634 × 501 a 2560 × 1400 unidades lógicas. A área de conteúdo exclui as bordas e a barra de título da janela. O tamanho mínimo da janela é de 650 × 540.
 
-O teste percorreu as nove seções, a pesquisa, o console e os estados com e sem imagem. Também abriu os detalhes do OneDrive, verificou que a seleção anterior foi mantida e conferiu o nome da edição no seletor. A coleta não registrou avisos de vinculação de dados. Confira a [tela inicial compacta](docs/compacta.png) e o [inspetor sobreposto](docs/inspetor.png).
+O teste percorreu as nove seções, a pesquisa, o console, o estado ocupado e as telas com e sem imagem. Também abriu os detalhes do OneDrive, verificou que a seleção anterior foi mantida e conferiu o nome da edição no seletor. A coleta não registrou avisos de vinculação de dados. Confira a [tela inicial compacta](docs/compacta.png) e o [inspetor sobreposto](docs/inspetor.png).
 
 As renderizações verificam o conteúdo e a disposição dos controles. A interação com janelas nativas, a troca entre monitores com escalas diferentes e o fluxo completo de elevação do executável não foram exercitados nesse teste.
 
@@ -37,7 +51,7 @@ As renderizações verificam o conteúdo e a disposição dos controles. A inter
 
 Os testes usaram saídas representativas do DISM, árvores de diretórios temporárias, manifestos de exemplo e arquivos JSON gravados em disco. Uma sessão simulada de imagem permitiu abrir duas mídias com índices de Home, Pro e boot diferentes, comparar versões do Copilot, recuperar a remoção do OneDrive e conferir a solicitação enviada à construção. A recusa de uma alteração de versão preservou as escolhas anteriores. O WinForge também foi testado com um instalador alterado e com arquivos ausentes.
 
-As capturas de [Apps da ISO](docs/aplicativos.png) e [Perfis](docs/perfis.png) mostram a interface WPF renderizada com dados de exemplo. Nenhuma edição real do Windows foi usada como origem. Para validar em mídia real, confira o inventário antes de marcar aplicativos, salve o perfil, reabra a imagem em outra sessão e compare a revisão das seleções restauradas com a original.
+As capturas de [Apps da ISO](docs/aplicativos.png) e [Perfis](docs/perfis.png) mostram a interface WPF renderizada com dados de exemplo. Essas capturas usam um inventário simulado. Para validar em mídia real, confira o inventário antes de marcar aplicativos, salve o perfil, reabra a imagem em outra sessão e compare a revisão das seleções restauradas com a original.
 
 ## Cobertura do catálogo
 
@@ -46,6 +60,10 @@ As capturas de [Apps da ISO](docs/aplicativos.png) e [Perfis](docs/perfis.png) m
 - **68 referências resolvidas** nos presets. São 12 no Recomendado, 11 no Gamer, 13 no Workstation e 32 no Ultra-Lite. Um mesmo ajuste pode pertencer a vários presets.
 - **Exportação** comparada campo a campo com as definições compiladas. O teste verifica a igualdade do documento JSON inteiro.
 - **Compatibilidade simulada** com as builds 19045, 22631, 26100 e 26200 nas fichas de Recall e WordPad. Os testes cobrem a indicação no inspetor. A interface WPF também foi renderizada fora da tela com dados de exemplo, nas nove páginas, em buscas e em largura reduzida. Veja a [busca de exemplo](docs/recall.png).
+
+## Histórico de ensaios com o Windows
+
+As verificações de mídia, recuperação e geração com Windows real descritas a seguir pertencem a versões anteriores. A revisão atual usou arquivos temporários, processos locais, mídia sintética e simulações de DISM. Não repetiu a geração com uma ISO oficial, o download e a execução dos instaladores ou a inicialização em máquina virtual ou física.
 
 ## Conferência local em modo de leitura
 
@@ -70,7 +88,7 @@ $resultados | Where-Object { $_.Encontrado -ne $true } | Format-Table -Wrap
 
 Em 17 de dezembro de 2026, uma cópia de inspeção de índice 1 permaneceu em `Needs Remount` após tentativas de recuperação. O log do DISM registrou `0x800706BA` nas consultas que seguiam a remontagem. A versão corrigida iniciou o servidor WIM, confirmou a disponibilidade e executou `/Unmount-Image /Discard` apenas para a pasta registrada. O servidor recebeu o pedido, concluiu a desmontagem e encerrou. A recuperação levou cerca de dois minutos. Depois de duas verificações do inventário, a pasta da sessão foi liberada. Não houve commit, limpeza global nem necessidade de reinicialização.
 
-Esse ensaio cobriu a recuperação da cópia temporária. A leitura completa de aplicativos e a criação de uma nova ISO ainda precisam de validação em mídia real.
+Esse ensaio cobriu a recuperação da cópia temporária de inspeção.
 
 ## Ensaios com arquivos temporários no Windows
 
@@ -80,6 +98,16 @@ Esse ensaio cobriu a recuperação da cópia temporária. A leitura completa de 
 
 **Desempenho.** Os testes de fluxo verificam quantas inspeções são solicitadas. Um perfil com remoções para a edição Pro pode abrir a ISO e consultar apenas a Pro, sem passar primeiro pela Home. Um perfil só de ajustes dispensa essa consulta. O tempo da primeira leitura ainda depende da mídia, do DISM, do armazenamento e dos filtros de arquivos.
 
+## Verificação com Windows 11 Pro
+
+O motor processou uma imagem Windows 11 Pro x64 em português do Brasil da build 26300.9457. O perfil continha 26 ajustes de Registro e 11 remoções de aplicativos provisionados. Essa edição era o índice 4 da mídia de origem. A tentativa inicial havia falhado na exclusão de `Windows\System32\OneDriveSetup.exe` com acesso negado. A versão corrigida removeu o instalador protegido da imagem montada.
+
+Uma interrupção na desmontagem exigiu recuperar a sessão antes da exportação final. O verificador preservou uma cópia da WIM e confirmou a liberação com o DISM. A gravação nativa também revelou uma falha em `AddTree` com um caminho de origem de 261 caracteres. A correção usa caminhos estendidos ao entregar a árvore e os carregadores ao IMAPI2FS.
+
+A ISO foi gravada sem ADK e reaberta em modo de leitura. A verificação conferiu o SHA-256, o catálogo El Torito, o arquivo de boot, a edição única no índice 1 e a igualdade entre a WIM exportada e a WIM contida na ISO. A leitura das hives da mídia final confirmou o tipo e o conteúdo de todos os 28 valores correspondentes aos 26 ajustes, incluindo `DisableFileSyncNGSC = 1` e o comando `OneDriveSetup` vazio no perfil padrão.
+
+Na montagem final em modo de leitura, o DISM listou 36 aplicativos provisionados, ante 47 na origem. As 11 identidades solicitadas estavam ausentes. A lista também não continha pacotes com OneDrive no nome. A inspeção confirmou a ausência de `OneDriveSetup.exe` em `Windows\System32` e `Windows\SysWOW64`. Esses resultados descrevem a mídia offline. Instalações posteriores e atualizações do Windows podem modificar o conteúdo.
+
 ## O que ainda precisa de homologação
 
-Os ensaios usaram uma WIM de laboratório e uma ISO sintética em etapas separadas. A geração de ponta a ponta com uma ISO oficial permanece pendente. Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 233 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.
+Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 233 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.

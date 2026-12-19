@@ -1,6 +1,5 @@
 global using System.IO;
 using System.Collections.ObjectModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WinForge.Core;
@@ -101,7 +100,7 @@ public sealed partial class StudioViewModel : ObservableObject
         Unlock = new("packages", Guide.Packages, "Proteção", "Acesso avançado nesta sessão", Changed);
         Presets = Catalog.Presets.Select(p =>
         {
-            var list = p.Ids.Select(id => Catalog.Tweaks.Single(t => t.Id == id)).ToArray();
+            var list = p.Ids.Select(Catalog.FindTweak).ToArray();
             var technical = string.Join("\n", list.Select(t => "+ " + t.Help.Title));
             int high = list.Count(t => t.Help.Risk == Risk.Advanced);
             return new ProfileRow(p, new Help(p.Name, "Preset", p.Summary, Guide.Presets.Benefits,
@@ -144,7 +143,12 @@ public sealed partial class StudioViewModel : ObservableObject
         OnPropertyChanged(nameof(Caption));
         OnPropertyChanged(nameof(IsStart));
     }
-    partial void OnQueryChanged(string value) { results = null; NotifyView(); OnPropertyChanged(nameof(Results)); }
+    partial void OnQueryChanged(string? oldValue, string newValue)
+    {
+        results = null;
+        if (string.IsNullOrWhiteSpace(oldValue) != string.IsNullOrWhiteSpace(newValue)) NotifyView();
+        OnPropertyChanged(nameof(Results));
+    }
     partial void OnRiskIndexChanged(int value) => Filter();
     partial void OnCategoryIndexChanged(int value) => OnPropertyChanged(nameof(TweakList));
     partial void OnKindIndexChanged(int value) { OnPropertyChanged(nameof(ComponentList)); NotifyInventory(); }
@@ -173,11 +177,16 @@ public sealed partial class StudioViewModel : ObservableObject
         Inspector = choice.Help;
         if (choice == Unlock)
         {
-            foreach (var c in Components.Where(c => c.Item is Component { Kind:"Package", Locked:false }))
+            batch = true;
+            try
             {
-                if (!Unlock.Selected) c.Selected = false;
-                c.Available = Unlock.Selected;
+                foreach (var c in Components.Where(c => c.Item is Component { Kind:"Package", Locked:false }))
+                {
+                    if (!Unlock.Selected) c.Selected = false;
+                    c.Available = Unlock.Selected;
+                }
             }
+            finally { batch = false; }
         }
         Refresh();
     }
@@ -234,20 +243,26 @@ public sealed partial class StudioViewModel : ObservableObject
         $"{Primary.Label}   •   {Editions.Count(e => e.Keep)} edição(ões) na saída\n" +
         $"{Review.Count} alterações   •   {Review.Count(c => c.Help.Risk == Risk.Advanced)} avançadas   •   {Queue.Count} programa(s)";
     private List<ResultRow>? results;
+    private List<ResultRow>? searchRows;
     public List<ResultRow> Results
     {
         get
         {
             if (View != 9) return [];
             if (results != null) return results;
-            var needle = Query.Trim();
-            var compare = CultureInfo.CurrentCulture.CompareInfo;
-            const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;
-            bool ExactKeyword(Help h) => h.SearchKeywords.Any(word => compare.Compare(word, needle, options) == 0);
-            return results = All(false).Where(r => Accept(r.Help) &&
-                (needle.Length < 3 ? ExactKeyword(r.Help) || compare.IsPrefix(r.Help.Title, needle, options)
-                    : compare.IndexOf(r.Help.SearchText, needle, options) >= 0))
-                .OrderByDescending(row => ExactKeyword(row.Help)).ToList();
+            var needle = SearchIndex.Normalize(Query.Trim());
+            if (needle.Length == 0) return results = [];
+            var exact = new List<ResultRow>();
+            var partial = new List<ResultRow>();
+            foreach (var row in searchRows ??= All(false))
+            {
+                if (!Accept(row.Help)) continue;
+                var index = SearchIndex.For(row.Help);
+                if (index.IsKeyword(needle)) exact.Add(row);
+                else if (needle.Length < 3 ? index.StartsWith(needle) : index.Contains(needle)) partial.Add(row);
+            }
+            exact.AddRange(partial);
+            return results = exact;
         }
     }
     public string Xml
@@ -265,6 +280,7 @@ public sealed partial class StudioViewModel : ObservableObject
     }
     private void Refresh()
     {
+        searchRows = null;
         results = null;
         review = null;
         if (batch) return;

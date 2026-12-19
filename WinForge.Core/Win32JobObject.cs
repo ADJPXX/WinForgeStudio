@@ -111,27 +111,30 @@ internal sealed class Win32JobObject : SafeHandleZeroOrMinusOneIsInvalid
 
     private sealed class ProcessSignal : WaitHandle
     {
-        public ProcessSignal(SafeProcessHandle process) =>
-            SafeWaitHandle = new SafeWaitHandle(process.DangerousGetHandle(), ownsHandle: false);
+        public ProcessSignal(SafeProcessHandle process)
+        {
+            // Unregister(null) pode retornar antes da liberação da espera pelo pool.
+            // Um handle emprestado de Process poderia ser fechado e reutilizado nesse intervalo.
+            const uint synchronize = 0x00100000;
+            nint current = GetCurrentProcess();
+            if (!DuplicateHandle(current, process, current, out var signal, synchronize, false, 0))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            SafeWaitHandle = signal;
+        }
     }
 
     // Aguardar o sinal do kernel sem criar uma thread por processo. O registro usa
-    // o handle existente e é cancelado antes de devolver o controle ao executor.
+    // um handle independente do objeto Process e sem permissão de herança.
     internal static async Task WaitForSignalAsync(Process process, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var handle = process.SafeHandle;
-        using var signal = new ProcessSignal(handle);
+        using var signal = new ProcessSignal(process.SafeHandle);
         if (signal.WaitOne(0)) return;
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var wait = ThreadPool.RegisterWaitForSingleObject(signal, static (state, _) =>
             ((TaskCompletionSource)state!).TrySetResult(), exited, Timeout.Infinite, executeOnlyOnce: true);
         try { await exited.Task.WaitAsync(token).ConfigureAwait(false); }
-        finally
-        {
-            wait.Unregister(null);
-            GC.KeepAlive(handle);
-        }
+        finally { wait.Unregister(null); }
     }
 
     internal async Task FinishAsync(Process? process = null)
@@ -236,6 +239,13 @@ internal sealed class Win32JobObject : SafeHandleZeroOrMinusOneIsInvalid
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DuplicateHandle(nint source, SafeProcessHandle handle, nint target,
+        out SafeWaitHandle copy, uint access, bool inherit, uint options);
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(nint value);

@@ -3,6 +3,47 @@
  Title="WinForge Studio" Style="{StaticResource {x:Type Window}}" Width="1410" Height="900" MinWidth="650" MinHeight="540" UseLayoutRounding="True" WindowStartupLocation="CenterScreen"
  PreviewKeyDown="Keys" Closing="WindowClosing" SourceInitialized="WindowReady">
  <Window.Resources>
+  <!-- Placas de vidro da ilustração inicial. A geometria é compartilhada entre as camadas. -->
+  <DrawingImage x:Key="GlassLayer">
+   <DrawingImage.Drawing>
+    <DrawingGroup>
+     <GeometryDrawing Geometry="M2,105 V120 Q2,129 19,137 L194,224 Q220,237 246,224 L421,137 Q438,129 438,120 V105 Z">
+      <GeometryDrawing.Brush>
+       <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#78C4FF" Offset="0"/><GradientStop Color="#1749A3" Offset=".035"/>
+        <GradientStop Color="#193777" Offset=".18"/><GradientStop Color="#427FF0" Offset=".41"/>
+        <GradientStop Color="#9DE9FF" Offset=".49"/><GradientStop Color="#7AC4FF" Offset=".51"/>
+        <GradientStop Color="#316DED" Offset=".57"/><GradientStop Color="#223670" Offset=".79"/>
+        <GradientStop Color="#244DAD" Offset=".955"/><GradientStop Color="#989DFF" Offset="1"/>
+       </LinearGradientBrush>
+      </GeometryDrawing.Brush>
+     </GeometryDrawing>
+     <GeometryDrawing Geometry="M19,92 L194,6 Q220,-6 246,6 L421,92 Q455,107 421,122 L246,209 Q220,222 194,209 L19,122 Q-15,107 19,92Z">
+      <GeometryDrawing.Brush>
+       <LinearGradientBrush StartPoint=".2,.1" EndPoint=".8,.94">
+        <GradientStop Color="#284C86" Offset="0"/><GradientStop Color="#142C5D" Offset=".38"/>
+        <GradientStop Color="#0D2357" Offset=".63"/><GradientStop Color="#3076E9" Offset=".95"/>
+        <GradientStop Color="#70C5FF" Offset="1"/>
+       </LinearGradientBrush>
+      </GeometryDrawing.Brush>
+      <GeometryDrawing.Pen>
+       <Pen Thickness="2">
+        <Pen.Brush>
+         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+          <GradientStop Color="#8AF8FF" Offset="0"/><GradientStop Color="#4671F8" Offset=".18"/>
+          <GradientStop Color="#B3FDFF" Offset=".49"/><GradientStop Color="#708DFF" Offset=".72"/>
+          <GradientStop Color="#C7C8FF" Offset="1"/>
+         </LinearGradientBrush>
+        </Pen.Brush>
+       </Pen>
+      </GeometryDrawing.Pen>
+     </GeometryDrawing>
+     <GeometryDrawing Geometry="M5,126 Q9,132 20,136 L194,222 Q220,235 246,222 L420,136 Q431,132 435,126">
+      <GeometryDrawing.Pen><Pen Thickness="1.3" Brush="#906EC2FF"/></GeometryDrawing.Pen>
+     </GeometryDrawing>
+    </DrawingGroup>
+   </DrawingImage.Drawing>
+  </DrawingImage>
   <Style TargetType="TextBlock" x:Key="OptionalCaption" BasedOn="{StaticResource Caption}">
    <Style.Triggers>
     <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
@@ -15,19 +56,19 @@
   </Style>
   <Style x:Key="Row" TargetType="Border" BasedOn="{StaticResource Interactive}">
    <Setter Property="BorderThickness" Value="0,0,0,1"/>
-   <Setter Property="Padding" Value="14,12"/>
+   <Setter Property="Padding" Value="{DynamicResource RowPadding}"/>
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="CornerRadius" Value="0"/>
    <Setter Property="Margin" Value="0"/>
    <Style.Triggers>
-    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#0CFFFFFF"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#09FFFFFF"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/></Trigger>
    </Style.Triggers>
   </Style>
   <Style x:Key="Items" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
    <Setter Property="Background" Value="{StaticResource Panel}"/>
    <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
    <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="Padding" Value="3,2"/>
+   <Setter Property="Padding" Value="3,3"/>
   </Style>
   <Style x:Key="HelpButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
    <Setter Property="Visibility" Value="{DynamicResource ShowHint}"/>
@@ -41,26 +82,48 @@
    <EventSetter Event="Click" Handler="ShowHelp"/>
   </Style>
   <Style x:Key="NavItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#BBBAC7"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#B3BFD0"/>
    <Setter Property="Margin" Value="0,1"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ListBoxItem">
+     <Grid>
+      <Border x:Name="NavSurface" CornerRadius="9" Background="Transparent"><ContentPresenter/></Border>
+      <Border x:Name="Marker" Background="{StaticResource Accent}" HorizontalAlignment="Left" CornerRadius="2" Width="3" Height="18" Visibility="Collapsed"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="NavSurface" Property="Background" Value="{StaticResource Highlight}"/><Setter Property="Foreground" Value="White"/></Trigger>
+      <Trigger Property="IsSelected" Value="True">
+       <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
+       <Setter TargetName="NavSurface" Property="Background" Value="#172A42"/>
+       <Setter Property="Foreground" Value="#90C8FF"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
    <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
    <Setter Property="ToolTip" Value="{Binding Name}"/>
    <Style.Triggers>
-    <DataTrigger Binding="{Binding Icon}" Value="profiles"><Setter Property="Margin" Value="0,14,0,1"/></DataTrigger>
+    <DataTrigger Binding="{Binding Icon}" Value="profiles"><Setter Property="Margin" Value="0,17,0,1"/></DataTrigger>
    </Style.Triggers>
   </Style>
   <Style x:Key="HRule" TargetType="Border">
    <Setter Property="Height" Value="1"/><Setter Property="Background" Value="{StaticResource Line}"/>
   </Style>
   <Style x:Key="InspectorSection" TargetType="TextBlock" BasedOn="{StaticResource Sub}">
-   <Setter Property="FontSize" Value="14"/><Setter Property="Margin" Value="0,22,0,6"/>
+   <Setter Property="FontSize" Value="14"/><Setter Property="Margin" Value="0,19,0,5"/>
   </Style>
+  <DataTemplate x:Key="ProfileIcon">
+   <Grid Width="{DynamicResource TileIconSize}" Height="{DynamicResource TileIconSize}">
+    <Border CornerRadius="9" Background="{Binding Tint}" Opacity=".11"/>
+    <local:Symbol NameKey="{Binding Icon}" Width="21" Height="21" Foreground="{Binding Tint}" HorizontalAlignment="Center"/>
+   </Grid>
+  </DataTemplate>
   <DataTemplate x:Key="Choice">
    <Border MouseLeftButtonUp="ToggleChoice">
     <Border.Style><Style TargetType="Border" BasedOn="{StaticResource Row}">
      <Style.Triggers>
       <DataTrigger Binding="{Binding Available}" Value="True"><Setter Property="Cursor" Value="Hand"/></DataTrigger>
-      <DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Background" Value="#253B3269"/><Setter Property="BorderBrush" Value="#403A5B"/></DataTrigger>
+      <DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Background" Value="#55193759"/><Setter Property="BorderBrush" Value="#28415E"/></DataTrigger>
      </Style.Triggers>
     </Style></Border.Style>
     <DockPanel>
@@ -76,13 +139,22 @@
    </Border>
   </DataTemplate>
   <DataTemplate x:Key="Field">
-   <Border Style="{StaticResource Interactive}" Padding="13,11" Margin="0,0,0,6" MouseLeftButtonUp="ToggleChoice">
+   <Border MouseLeftButtonUp="ToggleChoice">
+    <Border.Style><Style TargetType="Border" BasedOn="{StaticResource Row}">
+     <Style.Triggers>
+      <DataTrigger Binding="{Binding Flag}" Value="True"><Setter Property="Cursor" Value="Hand"/></DataTrigger>
+      <DataTrigger Binding="{Binding Marked}" Value="True"><Setter Property="Background" Value="#55193759"/></DataTrigger>
+     </Style.Triggers>
+    </Style></Border.Style>
     <StackPanel>
      <DockPanel>
       <CheckBox DockPanel.Dock="Left" Margin="0,0,5,0" AutomationProperties.Name="{Binding Help.Title}" Visibility="{Binding Flag,Converter={StaticResource Vis}}" IsChecked="{Binding Marked}"/>
       <Button DockPanel.Dock="Right" Style="{StaticResource HelpButton}"/>
      <ContentControl DockPanel.Dock="Right" Content="{Binding Help}" ContentTemplate="{StaticResource Badge}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-      <StackPanel><TextBlock FontSize="11" Foreground="{StaticResource Muted}" Text="{Binding Help.Category}"/><TextBlock Text="{Binding Help.Title}" TextWrapping="Wrap" FontWeight="SemiBold"/></StackPanel>
+      <StackPanel>
+       <TextBlock Text="{Binding Help.Title}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+       <TextBlock Text="{Binding Help.Category}" Style="{StaticResource Caption}" FontSize="12" Margin="0,2,0,0"/>
+      </StackPanel>
      </DockPanel>
      <TextBox Margin="0,8,0,0" Visibility="{Binding Plain,Converter={StaticResource Vis}}" Text="{Binding Text,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Help.Title}"/>
      <PasswordBox Margin="0,8,0,0" Visibility="{Binding Secret,Converter={StaticResource Vis}}" PasswordChanged="SetPassword" Loaded="LoadPassword" AutomationProperties.Name="Senha temporária"/>
@@ -104,19 +176,19 @@
  </Window.Resources>
  <Grid x:Name="Workbench">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <Grid.ColumnDefinitions><ColumnDefinition x:Name="Rail" Width="218"/><ColumnDefinition/><ColumnDefinition x:Name="DockWidth" Width="0"/></Grid.ColumnDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition x:Name="Rail" Width="212"/><ColumnDefinition/><ColumnDefinition x:Name="DockWidth" Width="0"/></Grid.ColumnDefinitions>
   <Border Grid.RowSpan="2" Background="{StaticResource Panel}" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Edge}">
    <DockPanel Margin="12,0">
     <Grid x:Name="Brand" DockPanel.Dock="Top" Height="74">
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-      <Viewbox Width="34" Height="32">
+      <Viewbox Width="32" Height="30">
        <Canvas Width="39" Height="32">
-        <Path Data="M0 4L8 4 14 19 20 4H28L18 28H10Z" Fill="#BFB4FF"/>
-        <Path Data="M19 21L22 13L26 20L32 4H39L30 28H23Z" Fill="#8B78EA"/>
+        <Path Data="M0 4L8 4 14 19 20 4H28L18 28H10Z" Fill="{StaticResource Sky}"/>
+        <Path Data="M19 21L22 13L26 20L32 4H39L30 28H23Z" Fill="#547CFF"/>
        </Canvas>
       </Viewbox>
-      <TextBlock Visibility="{DynamicResource ShowNav}" VerticalAlignment="Center" Margin="10,0,3,0" FontSize="18" FontWeight="SemiBold">WinForge</TextBlock>
-      <TextBlock Visibility="{DynamicResource ShowNav}" VerticalAlignment="Center" FontSize="18" Foreground="{StaticResource Muted}">Studio</TextBlock>
+      <TextBlock Visibility="{DynamicResource ShowNav}" VerticalAlignment="Center" Margin="10,0,5,0" FontSize="18" FontWeight="Bold">WinForge</TextBlock>
+      <TextBlock Visibility="{DynamicResource ShowNav}" VerticalAlignment="Center" FontSize="18" Foreground="#BAC8DF">Studio</TextBlock>
      </StackPanel>
     </Grid>
     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,12">
@@ -125,24 +197,24 @@
       <Button Style="{StaticResource Quiet}" Command="{Binding RecoverOrphansCommand}" ToolTip="Limpar Montagens Órfãs" AutomationProperties.Name="Limpar Montagens Órfãs">
        <StackPanel Orientation="Horizontal">
         <local:Symbol NameKey="recovery" Width="17" Height="17"/>
-        <TextBlock Text="Recuperar montagens" Width="143" Margin="11,0,0,0" Visibility="{DynamicResource ShowNav}"/>
+        <TextBlock Text="Recuperar montagens" Width="132" Margin="12,0,0,0" Visibility="{DynamicResource ShowNav}"/>
        </StackPanel>
       </Button>
      </Border>
      <Button Style="{StaticResource Quiet}" Command="{Binding OpenLogsCommand}" ToolTip="Abrir a pasta dos logs automáticos" AutomationProperties.Name="Abrir logs">
       <StackPanel Orientation="Horizontal">
        <local:Symbol NameKey="folder" Width="17" Height="17"/>
-       <TextBlock Text="Abrir logs" Width="143" Margin="11,0,0,0" Visibility="{DynamicResource ShowNav}"/>
+       <TextBlock Text="Abrir logs" Width="132" Margin="12,0,0,0" Visibility="{DynamicResource ShowNav}"/>
       </StackPanel>
      </Button>
     </StackPanel>
-    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Kicker}" Text="PROJETO" FontSize="10.5" Foreground="#91919F" Margin="13,16,0,10" Visibility="{DynamicResource ShowSections}"/>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Kicker}" Text="PROJETO" FontSize="11" Foreground="#8694A9" Margin="13,17,0,8" Visibility="{DynamicResource ShowSections}"/>
     <ListBox x:Name="Navigation" Margin="0,3,0,0" IsEnabled="{Binding Idle}" ItemsSource="{Binding Nav}" SelectedIndex="{Binding Page}" PreviewMouseDown="NavClick" ItemContainerStyle="{StaticResource NavItem}" AutomationProperties.Name="Seções do projeto">
      <ListBox.ItemTemplate><DataTemplate>
       <Grid Height="{DynamicResource NavHeight}">
        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-        <local:Symbol NameKey="{Binding Icon}"/>
-        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" Width="140" Margin="13,0,0,0" Visibility="{DynamicResource ShowNav}"/>
+        <local:Symbol NameKey="{Binding Icon}" Width="19" Height="19"/>
+        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" Width="129" Margin="13,0,0,0" Visibility="{DynamicResource ShowNav}"/>
        </StackPanel>
       </Grid>
      </DataTemplate></ListBox.ItemTemplate>
@@ -160,10 +232,10 @@
        <StackPanel Orientation="Horizontal"><local:Symbol NameKey="save" Width="16" Height="16"/><TextBlock Visibility="{DynamicResource ToolNames}" Text="Salvar JSON" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Border Width="1" Height="19" Background="{StaticResource Line}" Margin="11,0"/>
-      <Button Command="{Binding NavigateCommand}" CommandParameter="8" ToolTip="{Binding CountText}" Padding="14,8">
+      <Button Command="{Binding NavigateCommand}" CommandParameter="8" ToolTip="{Binding CountText}" Padding="13,8" Foreground="#C6E0FF" Background="#172941" BorderBrush="#254263">
        <StackPanel Orientation="Horizontal">
         <TextBlock Text="Revisar" VerticalAlignment="Center"/>
-        <Border CornerRadius="5" Background="#363344" Padding="6,1" Margin="9,0,0,0"><TextBlock Text="{Binding Review.Count}" FontSize="11" Foreground="#CCC4FF" VerticalAlignment="Center"/></Border>
+        <Border CornerRadius="9" Background="#2C486B" Padding="6,1" Margin="9,0,0,0"><TextBlock Text="{Binding Review.Count}" FontSize="11" Foreground="#D2E7FF" VerticalAlignment="Center"/></Border>
        </StackPanel>
       </Button>
      </StackPanel>
@@ -171,14 +243,14 @@
       <local:Symbol NameKey="panel" Width="20" Height="20"/>
      </Button>
     </StackPanel>
-    <Grid MaxWidth="420" Margin="0,0,12,0">
-     <TextBox x:Name="Search" IsEnabled="{Binding Idle}" Padding="39,9,58,9" Height="38" FontSize="13" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" Text="{Binding Query,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Pesquisa global"/>
+    <Grid Width="{DynamicResource SearchWidth}" HorizontalAlignment="Left" Margin="0,0,12,0">
+     <TextBox x:Name="Search" IsEnabled="{Binding Idle}" Padding="39,9,58,9" Height="38" FontSize="13" Background="{StaticResource Panel}" Text="{Binding Query,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Pesquisa global"/>
      <local:Symbol NameKey="search" Foreground="{StaticResource Muted}" Margin="13,0" HorizontalAlignment="Left" Width="17" Height="17"/>
      <TextBlock Text="Buscar no WinForge" Foreground="{StaticResource Muted}" FontSize="13" Margin="39,0,56,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsHitTestVisible="False">
       <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
      </TextBlock>
      <Button Click="FocusSearch" Command="{Binding ClearCommand}" Style="{StaticResource IconButton}" HorizontalAlignment="Right" Margin="0,0,5,0" VerticalAlignment="Center" Padding="3" ToolTip="Limpar busca (Esc)">
-      <Border CornerRadius="4" BorderBrush="#3A3944" BorderThickness="1" Padding="5,2">
+      <Border CornerRadius="4" BorderBrush="#30394A" BorderThickness="1" Padding="5,2">
        <TextBlock Foreground="{StaticResource Muted}" FontSize="11"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="Esc"/><Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=Search}" Value=""><Setter Property="Text" Value="Ctrl K"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
       </Border>
      </Button>
@@ -188,8 +260,8 @@
   <Grid Grid.Row="1" Grid.Column="1" Margin="32,26,32,16" x:Name="Workspace" IsEnabled="{Binding Idle}" MaxWidth="1150">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
    <StackPanel x:Name="PageHeading" Margin="0,0,0,21">
-    <TextBlock x:Name="PageTitle" FontSize="27" FontWeight="SemiBold" Text="{Binding Heading}"/>
-    <TextBlock Text="{Binding Caption}" Style="{StaticResource Caption}" Margin="0,4,0,0" Visibility="{DynamicResource ShowCaption}"/>
+    <TextBlock x:Name="PageTitle" Style="{StaticResource Heading}" Text="{Binding Heading}"/>
+    <TextBlock Text="{Binding Caption}" Style="{StaticResource Caption}" FontSize="14" Margin="0,4,0,0" Visibility="{DynamicResource ShowCaption}"/>
    </StackPanel>
    <TabControl x:Name="Tabs" Grid.Row="1" SelectedIndex="{Binding View, Mode=OneWay}" TextElement.Foreground="{StaticResource Fg}">
     <TabControl.Template><ControlTemplate TargetType="TabControl"><ContentPresenter ContentSource="SelectedContent"/></ControlTemplate></TabControl.Template>
@@ -197,29 +269,58 @@
      <Grid>
       <ScrollViewer x:Name="Welcome" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center" Visibility="{Binding NeedsSource,Converter={StaticResource Vis}}">
        <StackPanel VerticalAlignment="Center" x:Name="WelcomeBody">
-        <Border x:Name="Hero" Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Source}" CornerRadius="20" BorderBrush="#413D56" Padding="0" Margin="0" SizeChanged="ClipHero">
-         <Border.Background><LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.8">
-          <GradientStop Offset="0" Color="#1B1A26"/><GradientStop Offset=".49" Color="#222030"/><GradientStop Offset="1" Color="#29243D"/>
-         </LinearGradientBrush></Border.Background>
+        <Border x:Name="Hero" Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Source}" Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0" Margin="0">
          <Grid>
-          <Grid.Background><RadialGradientBrush Center=".83,.55" GradientOrigin=".83,.55" RadiusX=".49" RadiusY=".9">
-           <GradientStop Offset="0" Color="#586951B9"/><GradientStop Offset="1" Color="#006B50CC"/>
-          </RadialGradientBrush></Grid.Background>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="55*"/><ColumnDefinition Width="45*"/></Grid.ColumnDefinitions>
-          <Grid Grid.Column="1" IsHitTestVisible="False" ClipToBounds="False">
-           <Viewbox x:Name="DiscArt" VerticalAlignment="Center" HorizontalAlignment="Center" Stretch="Uniform" Margin="-32,-24,-38,-68">
-            <local:OpticalDisc Width="440" Height="365"/>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="48*"/><ColumnDefinition Width="52*"/></Grid.ColumnDefinitions>
+          <Grid Grid.Column="1" IsHitTestVisible="False">
+           <Rectangle Margin="-54,0,0,-16">
+            <Rectangle.Fill>
+             <RadialGradientBrush>
+              <GradientStop Offset="0" Color="#682452A7"/>
+              <GradientStop Offset=".6" Color="#241B4AA0"/>
+              <GradientStop Offset="1" Color="#001A438D"/>
+             </RadialGradientBrush>
+            </Rectangle.Fill>
+           </Rectangle>
+           <Rectangle Margin="-54,0,0,-16">
+            <Rectangle.Fill>
+             <DrawingBrush TileMode="Tile" ViewportUnits="Absolute" Viewport="0,0,21,21">
+              <DrawingBrush.Drawing>
+               <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0H21V21H0Z"/>
+                <GeometryDrawing Brush="#605782C1"><GeometryDrawing.Geometry><EllipseGeometry Center="10,10" RadiusX="1" RadiusY="1"/></GeometryDrawing.Geometry></GeometryDrawing>
+               </DrawingGroup>
+              </DrawingBrush.Drawing>
+             </DrawingBrush>
+            </Rectangle.Fill>
+            <Rectangle.OpacityMask>
+             <RadialGradientBrush>
+              <GradientStop Color="White" Offset=".26"/><GradientStop Color="Transparent" Offset="1"/>
+             </RadialGradientBrush>
+            </Rectangle.OpacityMask>
+           </Rectangle>
+           <Viewbox x:Name="DiscArt" VerticalAlignment="Center" HorizontalAlignment="Center" Stretch="Uniform">
+            <Canvas Width="480" Height="390">
+             <Ellipse Width="470" Height="142" Canvas.Left="5" Canvas.Top="256">
+              <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#9F1961EE" Offset="0"/><GradientStop Color="#001A5BF0" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+             </Ellipse>
+             <Image Source="{StaticResource GlassLayer}" Width="440" Canvas.Left="20" Canvas.Top="146" Opacity=".44"/>
+             <Image Source="{StaticResource GlassLayer}" Width="440" Canvas.Left="20" Canvas.Top="108" Opacity=".70"/>
+             <Image Source="{StaticResource GlassLayer}" Width="440" Canvas.Left="20" Canvas.Top="70"/>
+             <Ellipse Width="390" Height="203" Canvas.Left="45" Canvas.Top="80">
+              <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#DD010723" Offset=".38"/><GradientStop Color="#00000627" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+             </Ellipse>
+             <local:OpticalDisc Width="378" Height="225" Canvas.Left="51" Canvas.Top="7"/>
+            </Canvas>
            </Viewbox>
           </Grid>
-          <StackPanel VerticalAlignment="Center" Margin="48,0,8,0" x:Name="HeroText">
-           <StackPanel Orientation="Horizontal">
-            <Path Width="15" Height="15" Stretch="Fill" Fill="{StaticResource Accent}" VerticalAlignment="Center" Data="M0 0H7V7H0Z M9 0H16V7H9Z M0 9H7V16H0Z M9 9H16V16H9Z"/>
-            <TextBlock Text="Windows 10 e 11" FontSize="13" FontWeight="SemiBold" Foreground="#C6BEFF" Margin="9,0,0,0"/>
-           </StackPanel>
-           <TextBlock x:Name="HeroTitle" FontWeight="SemiBold" FontSize="36" Text="Abra uma imagem" TextWrapping="Wrap" Margin="0,16,0,8"/>
-           <TextBlock x:Name="HeroSubtitle" Style="{StaticResource Caption}" FontSize="15" LineHeight="23" MaxWidth="370" HorizontalAlignment="Left" Foreground="#BEBDCF" Text="Escolha um arquivo ISO, WIM ou ESD para personalizar a instalação do Windows."/>
-           <Button x:Name="OpenAction" Command="{Binding OpenCommand}" Style="{StaticResource PrimaryButton}" Margin="0,26,0,0" HorizontalAlignment="Left" Padding="20,12">
-            <StackPanel Orientation="Horizontal"><local:Symbol NameKey="folder" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="Abrir imagem" FontSize="14" FontWeight="SemiBold"/></StackPanel>
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" x:Name="HeroText">
+           <TextBlock x:Name="HeroTitle" Style="{StaticResource Heading}" FontWeight="Bold" TextWrapping="Wrap" LineStackingStrategy="BlockLineHeight" TextOptions.TextFormattingMode="Ideal">
+            <Run Text="Personalize o"/><LineBreak/><Run Text="Windows" Foreground="{StaticResource Sky}"/>
+           </TextBlock>
+           <TextBlock x:Name="HeroSubtitle" Style="{StaticResource Caption}" MaxWidth="355" HorizontalAlignment="Left" Foreground="#AFBCD1" Text="Abra uma imagem ISO, WIM ou ESD do Windows 10 ou 11 para começar."/>
+           <Button x:Name="OpenAction" Command="{Binding OpenCommand}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Padding="20,12">
+            <StackPanel Orientation="Horizontal"><local:Symbol NameKey="folder" Width="19" Height="19" Margin="0,0,10,0"/><TextBlock Text="Abrir imagem" FontSize="14" FontWeight="SemiBold"/></StackPanel>
            </Button>
           </StackPanel>
          </Grid>
@@ -228,7 +329,7 @@
          <Button DockPanel.Dock="Right" Style="{StaticResource Link}" Command="{Binding NavigateCommand}" CommandParameter="7">
           <StackPanel Orientation="Horizontal"><TextBlock Text="Ver perfis"/><local:Symbol NameKey="arrow" Width="15" Height="15" Margin="7,0,0,0"/></StackPanel>
          </Button>
-         <TextBlock Text="Perfis rápidos" FontSize="18" VerticalAlignment="Center" FontWeight="SemiBold"/>
+         <TextBlock Text="Perfis rápidos" FontSize="19" VerticalAlignment="Center" FontWeight="SemiBold"/>
         </DockPanel>
         <ItemsControl x:Name="QuickProfiles" ItemsSource="{Binding Presets}" Margin="-6,0">
          <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="{DynamicResource PresetColumns}"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -237,17 +338,17 @@
                   Margin="6,0,6,10" Height="{DynamicResource TileHeight}" MouseEnter="Inspect" GotKeyboardFocus="Inspect" Cursor="Hand"
                   ToolTip="{Binding Preset.Summary}" AutomationProperties.Name="{Binding Preset.Name}">
            <Button.Template><ControlTemplate TargetType="Button">
-            <Border x:Name="Tile" Background="{StaticResource Card}" CornerRadius="13" BorderThickness="1" BorderBrush="{StaticResource Line}" Padding="{DynamicResource TilePadding}">
+            <Border x:Name="Tile" Background="{StaticResource Card}" CornerRadius="12" BorderThickness="1" BorderBrush="{StaticResource Line}" Padding="{DynamicResource TilePadding}">
              <Grid>
               <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <local:Symbol NameKey="{Binding Icon}" Width="24" Height="24" Foreground="{Binding Tint}" HorizontalAlignment="Left" VerticalAlignment="Top"/>
-              <local:Symbol NameKey="external" Width="15" Height="15" HorizontalAlignment="Right" Foreground="{StaticResource Soft}" VerticalAlignment="Top"/>
+              <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ProfileIcon}" HorizontalAlignment="Left" VerticalAlignment="Top" Focusable="False"/>
+              <local:Symbol NameKey="external" Width="16" Height="16" Margin="0,3,0,0" HorizontalAlignment="Right" Foreground="{StaticResource Soft}" VerticalAlignment="Top"/>
               <TextBlock Grid.Row="1" Text="{Binding ShortName}" FontWeight="SemiBold" FontSize="{DynamicResource TileFontSize}" TextTrimming="CharacterEllipsis"/>
-              <TextBlock Grid.Row="2" Text="{Binding Size}" Margin="0,3,0,0" FontSize="12.5" Foreground="{StaticResource Muted}" FontWeight="Normal"/>
+              <TextBlock Grid.Row="2" Text="{Binding Size}" Margin="0,3,0,0" FontSize="13" Foreground="{StaticResource Muted}" FontWeight="Normal"/>
              </Grid>
             </Border>
             <ControlTemplate.Triggers>
-             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource Accent}"/><Setter TargetName="Tile" Property="Background" Value="#24232E"/></Trigger>
+             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource Accent}"/><Setter TargetName="Tile" Property="Background" Value="#192536"/></Trigger>
              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Tile" Property="Opacity" Value="0.7"/></Trigger>
             </ControlTemplate.Triggers>
@@ -263,10 +364,10 @@
          <DockPanel>
           <Button DockPanel.Dock="Right" Command="{Binding OpenCommand}" Content="Trocar imagem" Margin="12,0,0,0" VerticalAlignment="Center"/>
           <local:Symbol NameKey="disc" Width="32" Height="32" Margin="0,0,16,0" Foreground="{StaticResource Accent}"/>
-          <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding FileLabel}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding SourceInfo}" ToolTip="{Binding SourceInfo}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,3,0,0"/></StackPanel>
+          <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding FileLabel}" ToolTip="{Binding FileLabel}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding SourceInfo}" ToolTip="{Binding SourceInfo}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,3,0,0"/></StackPanel>
          </DockPanel>
         </Border>
-        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Inventory}" Background="#232132" BorderBrush="#39364C">
+        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Inventory}" Background="#122035" BorderBrush="#223956">
          <DockPanel>
           <Button DockPanel.Dock="Right" VerticalAlignment="Center" Command="{Binding NavigateCommand}" CommandParameter="1" Content="Ver apps   →" Style="{StaticResource PrimaryButton}"/>
           <StackPanel Margin="0,0,12,0"><TextBlock Text="Aplicativos da edição" FontWeight="SemiBold"/><TextBlock Text="{Binding ComponentCount}" Style="{StaticResource Caption}" Margin="0,4,0,0"/></StackPanel>
@@ -299,7 +400,7 @@
       <Grid>
        <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding ShowInventoryStart,Converter={StaticResource Vis}}">
         <StackPanel VerticalAlignment="Center" Margin="0,15,0,42" MaxWidth="422" Tag="{x:Static local:Guide.Inventory}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
-         <Border Background="#29263E" CornerRadius="16" Width="60" Height="60" HorizontalAlignment="Center">
+         <Border Background="#192D48" CornerRadius="16" Width="60" Height="60" HorizontalAlignment="Center">
           <local:Symbol NameKey="grid" Width="28" Height="28" Foreground="{StaticResource Accent}"/>
          </Border>
          <TextBlock Text="Veja o que vem na sua imagem" FontSize="22" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,8"/>
@@ -315,12 +416,15 @@
       <DockPanel Visibility="{Binding ShowInventoryList,Converter={StaticResource Vis}}">
        <ScrollViewer DockPanel.Dock="Top" VerticalScrollBarVisibility="Auto" x:Name="AppTools">
        <StackPanel>
-        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Inventory}" Padding="13,11" BorderBrush="#39364C" Visibility="{Binding HasSource,Converter={StaticResource Vis}}">
+        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Inventory}" Padding="{DynamicResource RowPadding}" Margin="0,0,0,10" BorderBrush="#223956" Visibility="{Binding HasSource,Converter={StaticResource Vis}}">
          <StackPanel>
           <DockPanel>
-           <Button DockPanel.Dock="Right" Content="Atualizar apps" Visibility="{Binding HasSource,Converter={StaticResource Vis}}" VerticalAlignment="Center" Command="{Binding ScanAppsCommand}" IsEnabled="{Binding HasSource}"/>
+           <Button DockPanel.Dock="Right" Visibility="{Binding HasSource,Converter={StaticResource Vis}}" VerticalAlignment="Center" Command="{Binding ScanAppsCommand}" IsEnabled="{Binding HasSource}">
+            <StackPanel Orientation="Horizontal"><local:Symbol NameKey="refresh" Width="15" Height="15" Margin="0,0,8,0"/><TextBlock Text="Atualizar apps"/></StackPanel>
+           </Button>
+           <local:Symbol NameKey="disc" Foreground="{StaticResource Accent}" Margin="2,0,13,0" Width="26" Height="26" Visibility="{DynamicResource ShowCaption}"/>
            <StackPanel Margin="0,0,8,0">
-            <TextBlock Text="{Binding EditionTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="{Binding EditionTitle}" FontWeight="SemiBold" FontSize="15" ToolTip="{Binding EditionTitle}" TextTrimming="CharacterEllipsis"/>
             <TextBlock Visibility="{Binding HasSource,Converter={StaticResource Vis}}" Text="{Binding ComponentCount}" Foreground="{StaticResource Accent}" TextWrapping="Wrap" Margin="0,3,0,0" FontSize="13"/>
            </StackPanel>
           </DockPanel>
@@ -333,21 +437,26 @@
          <Button Content="{Binding CatalogButton}" Margin="8,0,0,0" Style="{StaticResource Link}" Command="{Binding ToggleCatalogCommand}"/>
          <Button Content="Fonte FoD / SxS" Visibility="{Binding ShowAdvanced,Converter={StaticResource Vis}}" Style="{StaticResource Small}" MouseEnter="PayloadHelp" GotKeyboardFocus="PayloadHelp" Margin="8,0,0,0" ToolTip="Selecione uma pasta de arquivos de recursos ou clique de novo para retirar." Command="{Binding PayloadCommand}"/>
         </WrapPanel>
-        <TextBlock Text="{Binding FeatureSource}" ToolTip="{Binding FeatureSource}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Accent}" Visibility="{Binding ShowAdvanced,Converter={StaticResource Vis}}"/>
-        <ContentControl Content="{Binding Unlock}" ContentTemplate="{StaticResource Choice}" Visibility="{Binding ShowUnlock,Converter={StaticResource Vis}}"/>
-        <DockPanel Margin="0,0,0,6">
+        <Border Visibility="{Binding ShowAdvanced,Converter={StaticResource Vis}}">
+         <TextBlock Style="{StaticResource OptionalCaption}" Text="{Binding FeatureSource}" ToolTip="{Binding FeatureSource}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Accent}" Margin="0,0,0,6"/>
+        </Border>
+       </StackPanel>
+       </ScrollViewer>
+       <StackPanel DockPanel.Dock="Top">
+        <ContentControl Content="{Binding Unlock}" ContentTemplate="{StaticResource Choice}" Margin="0,0,0,8" Visibility="{Binding ShowUnlock,Converter={StaticResource Vis}}"/>
+        <DockPanel Margin="0,0,0,10">
          <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Kinds}" SelectedIndex="{Binding KindIndex}" Width="192"/>
          <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Risks}" SelectedIndex="{Binding RiskIndex}" Width="138"/>
          <Grid Margin="7,0">
-          <TextBox x:Name="AppSearch" Text="{Binding AppFilter,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Filtrar esta lista"/>
-          <TextBlock Text="Filtrar lista" IsHitTestVisible="False" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="10,0" TextTrimming="CharacterEllipsis">
+          <TextBox x:Name="AppSearch" Padding="33,7,9,7" Text="{Binding AppFilter,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Filtrar esta lista"/>
+          <local:Symbol NameKey="search" Width="15" Height="15" HorizontalAlignment="Left" Margin="10,0" Foreground="{StaticResource Muted}"/>
+          <TextBlock Text="Filtrar lista" IsHitTestVisible="False" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="33,0,6,0" TextTrimming="CharacterEllipsis">
            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=AppSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
           </TextBlock>
          </Grid>
         </DockPanel>
         <TextBlock Style="{StaticResource OptionalCaption}" Margin="0,0,0,6" Text="{Binding ListMessage}"/>
        </StackPanel>
-       </ScrollViewer>
        <ListBox Style="{StaticResource Items}" x:Name="ComponentList" ItemsSource="{Binding ComponentList}" ItemTemplate="{StaticResource Choice}"/>
       </DockPanel>
       </Grid>
@@ -395,7 +504,9 @@
          </Border>
         </DataTemplate></ItemsControl.ItemTemplate>
        </ItemsControl>
-       <ItemsControl ItemsSource="{Binding AppOptions}" ItemTemplate="{StaticResource Field}"/>
+       <Border Style="{StaticResource CardBox}" Padding="3" Background="{StaticResource Panel}" Margin="0,0,0,2">
+        <ItemsControl ItemsSource="{Binding AppOptions}" ItemTemplate="{StaticResource Field}"/>
+       </Border>
        <TextBlock Text="Catálogo para Windows x64" Style="{StaticResource Sub}"/>
        <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,10" Text="O download dos itens adicionados ocorre durante a criação da ISO."/>
        <ItemsControl x:Name="ProgramList" ItemsSource="{Binding SoftwareCatalog}"><ItemsControl.ItemTemplate><DataTemplate>
@@ -413,15 +524,24 @@
       <Grid>
        <Grid.RowDefinitions><RowDefinition Height="1.65*" MinHeight="100"/><RowDefinition Height="8"/><RowDefinition Height="*" MinHeight="100"/></Grid.RowDefinitions>
        <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <ItemsControl x:Name="FieldList" ItemsSource="{Binding Options}" ItemTemplate="{StaticResource Field}"/>
+        <Border Style="{StaticResource CardBox}" Padding="3" Background="{StaticResource Panel}" Margin="0,0,4,0">
+         <ItemsControl x:Name="FieldList" ItemsSource="{Binding Options}" ItemTemplate="{StaticResource Field}"/>
+        </Border>
        </ScrollViewer>
-       <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Height="4" Background="#484855" Cursor="SizeNS"/>
+       <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Height="8" Background="Transparent" Cursor="SizeNS">
+        <GridSplitter.Template><ControlTemplate TargetType="GridSplitter">
+         <Grid Background="Transparent"><Border Background="#52627C" CornerRadius="2" Height="3" Width="54" VerticalAlignment="Center"/></Grid>
+        </ControlTemplate></GridSplitter.Template>
+       </GridSplitter>
        <DockPanel Grid.Row="2" Margin="0,7,0,0">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,7">
+         <local:Symbol NameKey="code" Foreground="{StaticResource Accent}" Width="16" Height="16" Margin="0,0,8,0"/>
          <TextBlock Text="autounattend.xml" FontFamily="Consolas" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
          <TextBlock Text="Prévia  •  Senha oculta" HorizontalAlignment="Right" Style="{StaticResource Caption}"/>
         </DockPanel>
-        <RichTextBox x:Name="XmlPreview" Background="#15151A" IsReadOnly="True" Foreground="#E3EEFF" BorderBrush="{StaticResource Line}" FontFamily="Consolas" FontSize="13" Padding="8" VerticalScrollBarVisibility="Auto"/>
+        <Border Background="#0D121A" CornerRadius="10" BorderThickness="1" BorderBrush="{StaticResource Line}" Padding="3">
+         <RichTextBox x:Name="XmlPreview" Background="Transparent" BorderThickness="0" IsReadOnly="True" Foreground="#E3EEFF" BorderBrush="{StaticResource Line}" FontFamily="Consolas" FontSize="13" Padding="8" VerticalScrollBarVisibility="Auto"/>
+        </Border>
        </DockPanel>
       </Grid>
      </TabItem>
@@ -429,11 +549,13 @@
       <StackPanel>
        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Drivers}"><DockPanel>
         <Button DockPanel.Dock="Right" Content="+  Pasta INF" Command="{Binding DriversCommand}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-        <StackPanel><TextBlock Text="Drivers" FontWeight="SemiBold" Margin="0,0,0,5"/><TextBlock Style="{StaticResource Caption}" Text="Escolha Windows, Setup ou ambos para cada pasta."/></StackPanel>
+        <local:Symbol NameKey="chip" Width="26" Height="26" Foreground="{StaticResource Accent}" Margin="0,0,16,0"/>
+        <StackPanel><TextBlock Text="Drivers" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,5"/><TextBlock Style="{StaticResource Caption}" Text="Escolha Windows, Setup ou ambos para cada pasta."/></StackPanel>
        </DockPanel></Border>
        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Updates}"><DockPanel>
         <Button DockPanel.Dock="Right" Content="+  MSU ou CAB" Command="{Binding UpdatesCommand}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-        <StackPanel><TextBlock Text="Atualizações" FontWeight="SemiBold" Margin="0,0,0,5"/><TextBlock Style="{StaticResource Caption}" Text="Adicione os pré-requisitos da edição principal primeiro."/></StackPanel>
+        <local:Symbol NameKey="refresh" Width="26" Height="26" Foreground="{StaticResource Accent}" Margin="0,0,16,0"/>
+        <StackPanel><TextBlock Text="Atualizações" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,5"/><TextBlock Style="{StaticResource Caption}" Text="Adicione os pré-requisitos da edição principal primeiro."/></StackPanel>
        </DockPanel></Border>
        <TextBlock Style="{StaticResource Sub}" Text="Arquivos selecionados" Visibility="{Binding HasIntegrations,Converter={StaticResource Vis}}"/>
        <ItemsControl ItemsSource="{Binding Integrations}"><ItemsControl.ItemTemplate><DataTemplate>
@@ -455,51 +577,63 @@
       <StackPanel>
        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Presets}">
         <StackPanel>
-         <TextBlock Text="Seu perfil de instalação" FontWeight="SemiBold"/>
+         <TextBlock Text="Seu perfil de instalação" FontSize="17" FontWeight="SemiBold"/>
          <TextBlock Style="{StaticResource Caption}" Text="Guarde o JSON fora do disco que vai formatar. Ele salva as escolhas e os caminhos dos arquivos locais. Guarde os instaladores, drivers e atualizações à parte." Margin="0,5,0,12"/>
          <WrapPanel>
           <Button Content="Abrir JSON" Command="{Binding LoadProfileCommand}"/>
           <Button Content="Salvar JSON" Command="{Binding SaveProfileCommand}" Margin="8,0" Style="{StaticResource PrimaryButton}"/>
-          <Button Content="Limpar ajustes e serviços" Command="{Binding UsePresetCommand}"/>
+          <Button Content="Limpar ajustes e serviços" Style="{StaticResource Quiet}" Command="{Binding UsePresetCommand}"/>
          </WrapPanel>
         </StackPanel>
        </Border>
-       <ItemsControl x:Name="PresetList" ItemsSource="{Binding Presets}"><ItemsControl.ItemTemplate><DataTemplate>
-        <Border Style="{StaticResource Interactive}" Padding="16">
-         <StackPanel>
+       <ItemsControl x:Name="PresetList" ItemsSource="{Binding Presets}" Margin="-6,4,-6,0">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="{DynamicResource ProfileColumns}"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Border Style="{StaticResource Interactive}" Padding="16" Margin="6,0,6,12">
           <DockPanel>
-           <ContentControl DockPanel.Dock="Right" Content="{Binding Help}" ContentTemplate="{StaticResource Badge}"/>
-           <local:Symbol NameKey="{Binding Icon}" Foreground="{Binding Tint}" Margin="0,0,10,0" Width="21" Height="21"/>
-           <TextBlock Text="{Binding Preset.Name}" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0"/>
+           <DockPanel DockPanel.Dock="Top">
+            <ContentControl DockPanel.Dock="Right" Content="{Binding Help}" ContentTemplate="{StaticResource Badge}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ProfileIcon}" Margin="0,0,11,0" Focusable="False"/>
+            <TextBlock Text="{Binding Preset.Name}" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0"/>
+           </DockPanel>
+           <DockPanel DockPanel.Dock="Bottom">
+            <Button DockPanel.Dock="Right" Content="Aplicar perfil" Command="{Binding DataContext.UsePresetCommand,RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+            <TextBlock Text="{Binding Count}" Foreground="{StaticResource Accent}" FontSize="13" TextWrapping="Wrap" Margin="0,0,6,0" VerticalAlignment="Center"/>
+           </DockPanel>
+           <TextBlock Text="{Binding Preset.Summary}" Style="{StaticResource Caption}" Margin="0,11,0,15"/>
           </DockPanel>
-          <TextBlock Text="{Binding Preset.Summary}" Style="{StaticResource Caption}" Margin="0,7,0,13"/>
-          <DockPanel>
-           <Button DockPanel.Dock="Right" Content="Aplicar perfil" Command="{Binding DataContext.UsePresetCommand,RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
-           <TextBlock Text="{Binding Count}" Foreground="{StaticResource Accent}" FontSize="13" VerticalAlignment="Center"/>
-          </DockPanel>
-         </StackPanel>
-        </Border>
-       </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+         </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
       </StackPanel>
      </ScrollViewer></TabItem>
      <TabItem><ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel>
        <Border Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Build}">
         <StackPanel>
-         <TextBlock Text="{Binding FileLabel}" TextWrapping="Wrap" FontWeight="SemiBold"/>
-         <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,8,0,12"/>
+         <DockPanel Margin="0,0,0,16">
+          <local:Symbol NameKey="disc" Width="32" Height="32" Foreground="{StaticResource Accent}" Margin="0,0,15,0"/>
+          <StackPanel>
+           <TextBlock Text="{Binding FileLabel}" TextWrapping="Wrap" FontSize="16" FontWeight="SemiBold"/>
+           <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,5,0,0"/>
+          </StackPanel>
+         </DockPanel>
          <WrapPanel>
-          <Button Style="{StaticResource PrimaryButton}" Content="Gerar ISO" IsEnabled="{Binding HasIso}" Command="{Binding GenerateCommand}" CommandParameter="iso"/>
-          <Button Content="Exportar WIM" Margin="7,0" IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="wim"/>
-          <Button Content="Exportar ESD" IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="esd"/>
+          <Button Style="{StaticResource PrimaryButton}" Content="Gerar ISO" ToolTip="Cria a mídia de instalação com boot e as personalizações escolhidas." IsEnabled="{Binding HasIso}" Command="{Binding GenerateCommand}" CommandParameter="iso"/>
+          <Button Content="Exportar WIM" Margin="8,0" ToolTip="Salva a imagem do Windows em WIM para edição posterior, sem o restante da mídia." IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="wim"/>
+          <Button Content="Exportar ESD" ToolTip="Salva a imagem do Windows em ESD com maior compressão, sem o restante da mídia." IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="esd"/>
          </WrapPanel>
          <TextBlock Text="A ISO usa a mídia original e o gravador integrado do Windows. WIM e ESD avulsos não incluem XML, boot ou programas." Style="{StaticResource Caption}" Margin="0,11,0,0"/>
         </StackPanel>
        </Border>
        <TextBox Text="{Binding Product,Mode=OneWay}" IsReadOnly="True" Visibility="{Binding IsLoaded,Converter={StaticResource Vis}}" TextWrapping="Wrap" Foreground="{StaticResource Accent}" FontFamily="Consolas" Margin="0,0,0,10"/>
        <TextBlock Style="{StaticResource Sub}" Text="Opções da ISO"/>
-       <ContentControl Content="{Binding Compression}" ContentTemplate="{StaticResource Choice}"/>
-       <ContentControl Content="{Binding Prompt}" ContentTemplate="{StaticResource Choice}"/>
+       <Border Style="{StaticResource CardBox}" Padding="3" Background="{StaticResource Panel}" Margin="0,0,0,6">
+        <StackPanel>
+         <ContentControl Content="{Binding Compression}" ContentTemplate="{StaticResource Choice}"/>
+         <ContentControl Content="{Binding Prompt}" ContentTemplate="{StaticResource Choice}"/>
+        </StackPanel>
+       </Border>
        <TextBlock Text="{Binding CountText}" Style="{StaticResource Sub}"/>
        <ItemsControl ItemsSource="{Binding Review}" ItemTemplate="{StaticResource Result}"/>
       </StackPanel>
@@ -519,8 +653,8 @@
      </DockPanel></TabItem>
     </TabControl>
   </Grid>
-  <Border Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Background="#16161B" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="16,8" VerticalAlignment="Bottom" Visibility="{Binding Log.Expanded,Converter={StaticResource Vis}}">
-   <ListBox x:Name="ConsoleLines" ItemsSource="{Binding Log.Lines}" Height="140" FontFamily="Consolas" FontSize="12" Foreground="#D2CFE2">
+  <Border Grid.Row="1" Grid.Column="1" Background="#0C1017" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="16,8" VerticalAlignment="Bottom" Visibility="{Binding Log.Expanded,Converter={StaticResource Vis}}">
+   <ListBox x:Name="ConsoleLines" ItemsSource="{Binding Log.Lines}" Height="140" FontFamily="Consolas" FontSize="12" Foreground="#C3D6EF">
     <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Padding="3,2"/></DataTemplate></ListBox.ItemTemplate>
    </ListBox>
   </Border>
@@ -535,26 +669,30 @@
      <ScrollViewer x:Name="Details" VerticalScrollBarVisibility="Auto">
       <StackPanel DataContext="{Binding Inspector}" Margin="0,0,6,0">
        <Border Height="1" Background="{StaticResource Line}"/>
-       <TextBlock Text="{Binding Category}" Style="{StaticResource Caption}" Margin="0,20,0,0"/>
-       <TextBlock Text="{Binding Subcategory}" Foreground="{StaticResource Accent}" FontSize="12" Margin="0,1,0,5" TextWrapping="Wrap" Visibility="{Binding HasMetadata,Converter={StaticResource Vis}}"/>
-       <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,10"/>
+       <TextBlock Text="{Binding Category}" Style="{StaticResource Caption}" Margin="0,17,0,0"/>
+       <TextBlock Text="{Binding Subcategory}" Foreground="{StaticResource Accent}" FontSize="13" Margin="0,1,0,5" TextWrapping="Wrap" Visibility="{Binding HasMetadata,Converter={StaticResource Vis}}"/>
+       <TextBlock Text="{Binding Title}" Style="{StaticResource Heading}" FontSize="21" TextWrapping="Wrap" Margin="0,3,0,12"/>
        <DockPanel>
         <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Badge}" VerticalAlignment="Center"/>
         <TextBlock Text="{Binding Platforms}" Style="{StaticResource Caption}" FontSize="12" Margin="9,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasMetadata,Converter={StaticResource Vis}}"/>
        </DockPanel>
        <TextBlock Text="{Binding DataContext.CompatibilityNote,RelativeSource={RelativeSource AncestorType=Window}}" Visibility="{Binding DataContext.OutsideSupport,RelativeSource={RelativeSource AncestorType=Window},Converter={StaticResource Vis}}" Style="{StaticResource Caption}" Foreground="{StaticResource Danger}" Margin="0,9,0,0"/>
        <TextBlock Text="O que faz" Style="{StaticResource InspectorSection}"/>
-       <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}"/>
+       <TextBlock Text="{Binding Description}" Style="{StaticResource Caption}" Foreground="#BAC6D6"/>
        <TextBlock Text="Por que alterar" Style="{StaticResource InspectorSection}"/>
-       <TextBlock Text="{Binding Benefits}" Style="{StaticResource Caption}"/>
-       <Border Background="#2B2326" CornerRadius="7" Padding="12" Margin="0,17,0,16">
-        <StackPanel><TextBlock Text="Riscos e dependências" Foreground="#FFD097" FontWeight="SemiBold" Margin="0,0,0,6"/>
-        <TextBlock Text="{Binding Risks}" Style="{StaticResource Caption}" Foreground="#E2CFC2"/></StackPanel>
+       <TextBlock Text="{Binding Benefits}" Style="{StaticResource Caption}" Foreground="#BAC6D6"/>
+       <Border Background="#25211F" BorderBrush="#423229" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,17,0,16">
+        <StackPanel>
+         <DockPanel Margin="0,0,0,6">
+          <local:Symbol NameKey="warn" Width="16" Height="16" Foreground="#FFCA8A" Margin="0,0,8,0"/>
+          <TextBlock Text="Riscos e dependências" Foreground="#FFCA8A" FontWeight="SemiBold" TextWrapping="Wrap"/>
+         </DockPanel>
+        <TextBlock Text="{Binding Risks}" Style="{StaticResource Caption}" Foreground="#E3D3C6"/></StackPanel>
        </Border>
        <Expander Header="Alteração técnica" IsExpanded="False" Foreground="{StaticResource Fg}" FontWeight="SemiBold">
         <StackPanel>
          <TextBlock Text="{Binding Id}" Foreground="{StaticResource Muted}" FontFamily="Consolas" FontWeight="Normal" FontSize="12" TextWrapping="Wrap" Margin="0,9,0,0" Visibility="{Binding HasMetadata,Converter={StaticResource Vis}}"/>
-         <TextBox Text="{Binding Technical,Mode=OneWay}" Margin="0,8,0,0" FontFamily="Consolas" FontSize="12" FontWeight="Normal" Foreground="#C7BDFF" TextWrapping="Wrap" IsReadOnly="True"/>
+         <TextBox Text="{Binding Technical,Mode=OneWay}" Margin="0,8,0,0" FontFamily="Consolas" FontSize="12" FontWeight="Normal" Foreground="#AAD2FF" TextWrapping="Wrap" IsReadOnly="True"/>
         </StackPanel>
        </Expander>
        <Expander Header="Referência para reversão" Margin="0,14,0,10" Visibility="{Binding HasReference,Converter={StaticResource Vis}}" Foreground="{StaticResource Fg}" FontWeight="SemiBold">
@@ -567,14 +705,19 @@
   <Border Grid.Row="2" Grid.ColumnSpan="3" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="18,4">
    <StackPanel>
     <DockPanel>
-     <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="Exportar log" Command="{Binding SaveLogCommand}"/>
-     <Button DockPanel.Dock="Right" Margin="6,0,9,0" Style="{StaticResource Quiet}" Click="ToggleLog">
+     <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Command="{Binding SaveLogCommand}" ToolTip="Exportar log" AutomationProperties.Name="Exportar log">
+      <StackPanel Orientation="Horizontal">
+       <local:Symbol NameKey="save" Width="15" Height="15"/>
+       <TextBlock Text="Exportar log" Margin="7,0,0,0" Visibility="{DynamicResource ToolNames}"/>
+      </StackPanel>
+     </Button>
+     <Button DockPanel.Dock="Right" Margin="6,0,5,0" Style="{StaticResource Quiet}" Click="ToggleLog">
       <StackPanel Orientation="Horizontal"><local:Symbol NameKey="terminal" Width="15" Height="15" Margin="0,0,7,0"/><TextBlock Text="Console"/></StackPanel>
      </Button>
      <Button DockPanel.Dock="Right" Margin="6,0" Style="{StaticResource Small}" Foreground="{StaticResource Danger}" Content="Cancelar" Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}" Visibility="{Binding IsBusy,Converter={StaticResource Vis}}"/>
      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding IsBusy,Converter={StaticResource Vis}}">
       <TextBlock Text="{Binding Log.Percentage}" VerticalAlignment="Center" FontSize="12"/>
-      <ProgressBar Height="6" Width="115" Margin="8,0" Value="{Binding Log.Percent,Mode=OneWay}" IsIndeterminate="{Binding Log.Unknown}" Background="#35353D" Foreground="{StaticResource Accent}" BorderThickness="0"/>
+      <ProgressBar Height="6" Width="{DynamicResource ProgressWidth}" Margin="8,0" Value="{Binding Log.Percent,Mode=OneWay}" IsIndeterminate="{Binding Log.Unknown}" Background="#283547" Foreground="{StaticResource Accent}" BorderThickness="0"/>
      </StackPanel>
      <Ellipse Width="7" Height="7" Margin="0,0,9,0">
       <Ellipse.Style><Style TargetType="Ellipse">
@@ -586,7 +729,7 @@
        </Style.Triggers>
       </Style></Ellipse.Style>
      </Ellipse>
-     <TextBlock Text="{Binding Log.Stage}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0" MaxWidth="230" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Text="{Binding Log.Stage}" ToolTip="{Binding Log.Stage}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0" MaxWidth="230" TextTrimming="CharacterEllipsis"/>
      <TextBlock Text="{Binding Log.Message}" ToolTip="{Binding Log.Message}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" FontSize="12" MaxHeight="20" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
    </StackPanel>

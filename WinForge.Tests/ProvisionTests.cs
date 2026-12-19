@@ -143,6 +143,7 @@ public sealed class ProvisionTests
     [InlineData("/S > arquivo")]
     [InlineData("%X%")]
     [InlineData("/log \"abc")]
+    [InlineData("/log \"C:\\Dados\\\"")]
     public void ShellOperatorsAreNotInstallerFlags(string bad)
     {
         var app = Provision.Catalog[0] with { Arguments = bad };
@@ -237,6 +238,122 @@ public sealed class ProvisionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Provision.WriteAsync(temp.Root, new(), "x64", Provision.Catalog, [],
             new Progress<string>(), new CancellationToken(true)));
         Assert.Equal("original", await File.ReadAllTextAsync(answer));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("\"\"")]
+    public async Task SetupCompleteRequiresNonemptyInstallerFlags(string empty)
+    {
+        using var media = new MediaTree();
+        var settings = new SetupOptions { SetupComplete = true };
+        var msi = await media.Create("Teste.msi");
+        var exe = await media.Create("Teste.exe");
+        foreach (var app in Provision.Catalog.Append(msi).Append(exe))
+            Assert.Throws<ArgumentException>(() => Provision.Validate(settings, [app with { Arguments = empty }], []));
+        Provision.Validate(settings, [msi, exe with { Arguments = "/S" }], []);
+    }
+
+    [Fact]
+    public void QuotedWindowsPathWithEscapedBackslashRemainsValid()
+    {
+        var app = Provision.Catalog[0] with { Arguments = "/log \"C:\\Meus Dados\\\\\"" };
+        Provision.Validate(new(), [app], []);
+    }
+
+    [Theory]
+    [InlineData("unattend.xml")]
+    [InlineData(@"sources\$OEM$\$$\Panther\unattend.xml")]
+    [InlineData(@"sources\$OEM$\$$\Panther\Unattend\unattend.xml")]
+    [InlineData(@"sources\$OEM$\$$\Setup\Scripts\SetupComplete.cmd")]
+    [InlineData(@"sources\$OEM$\$$\Setup\Scripts\WinForge.ps1")]
+    [InlineData(@"sources\$OEM$\$$\Setup\Scripts\WinForge.json")]
+    [InlineData(@"sources\$OEM$\$1\Setup")]
+    [InlineData(@"sources\$OEM$\$$\Setup")]
+    public async Task RejectsExistingAutomationBeforeCopyingInstallers(string relative)
+    {
+        using var media = new MediaTree();
+        var app = await media.Create("Teste.msi");
+        var existing = Path.Combine(media.Root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(existing)!);
+        await File.WriteAllTextAsync(existing, "preservar");
+        await Assert.ThrowsAsync<IOException>(() => Provision.WriteAsync(media.Root, new(), "x64", [app], [],
+            new Progress<string>(), default));
+        Assert.Equal("preservar", await File.ReadAllTextAsync(existing));
+        Assert.False(Directory.Exists(Path.Combine(media.Root, @"sources\$OEM$\$1\Setup\Apps")));
+        Assert.False(File.Exists(Path.Combine(media.Root, "autounattend.xml")));
+    }
+
+    [Fact]
+    public void RejectsCatalogForOtherArchitecturesBeforeServicing()
+    {
+        using var media = new MediaTree();
+        foreach (var arch in new[] { "arm64", "x86" })
+            Assert.Throws<InvalidOperationException>(() => Provision.ValidateMedia(media.Root, arch, Provision.Catalog, true));
+        Provision.ValidateMedia(media.Root, "amd64", Provision.Catalog, true);
+    }
+
+    [Fact]
+    public async Task CopyUsesFrozenQueueAndConfirmsTheHashAcrossMultipleBlocks()
+    {
+        using var media = new MediaTree();
+        string path = Path.Combine(media.Root, "Dados.msi");
+        var bytes = new byte[1024 * 1024 + 521];
+        new Random(7).NextBytes(bytes);
+        await File.WriteAllBytesAsync(path, bytes);
+        var app = await Provision.LocalAsync(path, default);
+        var settings = new SetupOptions { ShowProgress = true };
+        List<Software> apps = [app];
+        var progress = new SynchronousProgress(() =>
+        {
+            apps.Clear();
+            settings.SetupComplete = true;
+            settings.ShowProgress = false;
+        });
+        await Provision.WriteAsync(media.Root, settings, "x64", apps, [], progress, default);
+        string payload = Path.Combine(media.Root, @"sources\$OEM$\$1\Setup\Apps\001.msi");
+        string scripts = Path.Combine(media.Root, @"sources\$OEM$\$$\Setup\Scripts");
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(payload));
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(scripts, "WinForge.json")));
+        Assert.True(json.RootElement.GetProperty("Show").GetBoolean());
+        Assert.Equal(app.Sha256, json.RootElement.GetProperty("Jobs")[0].GetProperty("Sha256").GetString());
+        Assert.False(File.Exists(Path.Combine(scripts, "SetupComplete.cmd")));
+        Assert.Contains("FirstLogonCommands", await File.ReadAllTextAsync(Path.Combine(media.Root, "autounattend.xml")));
+    }
+
+    [Fact]
+    public async Task CancellationFromProgressDoesNotLeaveAnAnswerFileWithPassword()
+    {
+        using var media = new MediaTree();
+        using var cancellation = new CancellationTokenSource();
+        var options = new SetupOptions { UserName = "Teste", Password = "SenhaTemporaria" };
+        var app = await media.Create("Teste.msi");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Provision.WriteAsync(media.Root, options,
+            "x64", [app], [], new SynchronousProgress(cancellation.Cancel), cancellation.Token));
+        Assert.False(File.Exists(Path.Combine(media.Root, @"sources\$OEM$\$1\Setup\Apps\001.msi")));
+        Assert.False(File.Exists(Path.Combine(media.Root, "autounattend.xml")));
+    }
+
+    [Fact]
+    public async Task AnswerAppearingDuringStagingIsPreservedAndTemporaryIsRemoved()
+    {
+        using var media = new MediaTree();
+        string answer = Path.Combine(media.Root, "autounattend.xml");
+        var app = await media.Create("Teste.msi");
+        var progress = new SynchronousProgress(() =>
+        {
+            if (!File.Exists(answer)) File.WriteAllText(answer, "preservar");
+        });
+        await Assert.ThrowsAsync<IOException>(() => Provision.WriteAsync(media.Root,
+            new() { UserName = "Teste", Password = "SenhaTemporaria" }, "x64", [app], [], progress, default));
+        Assert.Equal("preservar", await File.ReadAllTextAsync(answer));
+        Assert.Empty(Directory.EnumerateFiles(media.Root, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    private sealed class SynchronousProgress(Action report) : IProgress<string>
+    {
+        public void Report(string value) => report();
     }
 
     private sealed class MediaTree : IDisposable

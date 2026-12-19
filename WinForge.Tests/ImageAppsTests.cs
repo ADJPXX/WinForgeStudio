@@ -168,6 +168,17 @@ public sealed class ImageAppsTests : IDisposable
     }
 
     [Fact]
+    public void OnlyDeclaredApplicationsCanAppearAsStagedEvidence()
+    {
+        string path = $@"Program Files\WindowsApps\{Clipchamp}\AppxManifest.xml";
+        string valid = Manifest("Clipchamp.Clipchamp");
+        Write(path, valid.Replace("Applications", "Properties"));
+        Assert.Empty(ImageAppInventory.Read(mount, NoApps, default).StagedApps);
+        Write(path, valid.Replace(" Id=\"App\"", ""));
+        Assert.Empty(ImageAppInventory.Read(mount, NoApps, default).StagedApps);
+    }
+
+    [Fact]
     public void UntrustedManifestCannotHideConfirmedAppsOrIntroduceExtraRemovalTargets()
     {
         string path = $@"Program Files\WindowsApps\{Clipchamp}\AppxManifest.xml";

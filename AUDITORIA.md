@@ -1,6 +1,22 @@
 # Relatório de auditoria do WinForge Studio
 
-**Escopo** — ciclo de vida de processos, Registro offline, montagem, cópias temporárias, fila de provisionamento e fechamento da interface. A revisão abrange o Core e os pontos de entrada do WPF. O executável local é x64, autossuficiente, sem assinatura digital e solicita elevação pelo UAC.
+**Escopo** — ciclo de vida de processos, Registro offline, montagem, cópias temporárias, fila de provisionamento e fechamento da interface. A revisão abrange o Core, a base de conhecimento, os perfis, a interface WPF e o fluxo de publicação. O executável local é x64, autossuficiente, sem assinatura digital e solicita elevação pelo UAC.
+
+## Revisão de confiabilidade e desempenho
+
+| Situação identificada | Correção aplicada | Como verificar |
+| --- | --- | --- |
+| Uma falha ao abrir outra mídia podia deixar a sessão sem a imagem anterior. | O aplicativo prepara e valida a candidata em pasta independente antes de liberar a anterior. Durante a troca, as duas cópias podem ocupar espaço em disco. | `ImageWorkflowTests` e `AuditRegressionTests` |
+| Uma exportação sem alteração no conteúdo do Windows passava por trabalho intermediário desnecessário. | O Core exporta os índices escolhidos diretamente na ordem solicitada quando a imagem de instalação não precisa de edição. Mantém a etapa de compactação após modificações. | `AuditRegressionTests` |
+| Um erro tardio de seleção, arquitetura ou conflito de automação podia invalidar uma edição já iniciada. | A preparação verifica os alvos DISM em lote, a arquitetura dos programas e os arquivos de automação já existentes antes das alterações correspondentes. | `MediaTests` e `ProvisionTests` |
+| Um caminho estendido podia ocultar uma coincidência entre pastas. Uma resposta incompleta do DISM podia tornar a limpeza ambígua. | A validação compara caminhos equivalentes, verifica a propriedade da área de trabalho e preserva o diário se não houver confirmação suficiente para liberar a montagem. | `WimMountManagerTests`, `MediaTests` e `OfflineRegistrySessionTests` |
+| O encerramento concorrente podia invalidar um identificador de processo ainda em espera. | A espera conserva uma cópia própria do identificador. O executor valida o tamanho da linha de comando antes de iniciar o processo. A espera por finalizadores pendentes é compartilhada. | `ProcessRunnerTests`, `MountProcessTests` e `OfflineRegistrySessionTests` |
+| Arquivos incompletos ou setores de inicialização incorretos podiam passar pela verificação da mídia. | A cópia confere os tamanhos. A verificação da ISO compara os registros El Torito e os bytes dos carregadores BIOS e UEFI com a origem antes de liberar a saída. | `WindowsIsoTests` com mídia sintética |
+| Um perfil podia repetir campos e uma gravação interrompida podia comprometer o destino. | O leitor rejeita propriedades repetidas. Perfis e exportações de log usam arquivo temporário na mesma pasta. O destino é substituído somente após o fechamento e a verificação de cancelamento. | `AuditRegressionTests` e `ProfileReuseTests` |
+| A busca repetia a normalização a cada tecla e podia apontar para outra variante de idioma com o mesmo título. | A busca reaproveita termos indexados e abre o componente pela identidade completa. A interface mostra a identidade quando os títulos coincidem. | `AuditRegressionTests` e [medição local](VALIDACAO.md#desempenho-da-busca) |
+| A proteção por nome bloqueava dois recursos opcionais de impressão mesmo quando eram alvos válidos. | A exceção aceita somente os nomes exatos `Printing-Foundation-Features` e `Printing-Foundation-InternetPrinting-Client` entre esses recursos. Pacotes críticos permanecem bloqueados. | `MediaTests` e `AuditRegressionTests` |
+| O provisionamento relia instaladores grandes e repetia a busca pelo WinGet. | A preparação calcula SHA-256 durante a cópia, estabiliza a fila e publica cada arquivo gerado após a gravação. O script resolve o WinGet uma vez por fila e mantém a conferência antes da instalação. | `ProvisionTests` |
+| O fluxo manual de publicação podia divergir da compilação local. | O workflow chama `build.ps1` e exige o executável e o arquivo SHA-256 antes de criar a release. | Compilação e testes locais. A execução remota no GitHub ainda precisa de validação. |
 
 ## Achados e correções
 
@@ -27,6 +43,12 @@ O motor usa `SOFTWARE`, `SYSTEM`, `DEFAULT` e `Users\Default\NTUSER.DAT`. Nenhum
 
 O [reg unload](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/reg-unload) tem até seis tentativas. Os cinco intervalos são de 250, 500, 1.000, 2.000 e 2.000 ms. A confirmação enumera os nomes em HKLM sem reabrir a hive. Se ainda estiver presente, o marcador continua no disco e bloqueia a desmontagem.
 
+### Instalador do OneDrive
+
+Uma gravação da política de sincronização pode ser bem-sucedida mesmo quando o Windows nega a exclusão de `OneDriveSetup.exe` com o código `0x80070005`. [OneDriveInstaller](WinForge.Core/Media/OneDriveInstaller.cs) exige uma montagem ativa do próprio motor e limita a exclusão aos nomes em `Windows\System32` e `Windows\SysWOW64`. Se a abertura comum indicar acesso negado, a rotina usa o [privilégio de restauração](https://learn.microsoft.com/en-us/windows/win32/secauthz/privilege-constants) em uma cópia do token somente durante a abertura desse arquivo. A permissão do processo permanece inalterada.
+
+A rotina confere o caminho final, os atributos e a marca de nova análise no mesmo identificador usado para [solicitar a exclusão](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle). O proprietário, as permissões e o atributo de somente leitura de outros hardlinks são preservados. O WinForge libera o identificador e confere a ausência do instalador. Erros de compartilhamento têm novas tentativas. A impossibilidade de confirmar a remoção impede o commit.
+
 ### Processos e arquivos
 
 A [lista de atributos de criação](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) associa o job antes de executar a ferramenta e limita a herança aos três canais padrão. O handle do job fica no pai. O [comportamento de encerramento do Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) cobre seus membros quando o último handle é fechado. A espera pelo processo usa o sinal do kernel e `WaitForExitAsync`. A [contabilidade do job](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_accounting_information) verifica os descendentes.
@@ -46,7 +68,7 @@ São limites por chamada. Uma recuperação pode precisar de várias chamadas. O
 
 O executor atende DISM, reg.exe, Oscdimg, WinGet e a consulta fixa do PowerShell. A abertura da pasta de logs usa o shell do Windows. A fila executada no Windows de destino é independente do processo que construiu a mídia.
 
-[WindowsIso](WinForge.Core/Media/WindowsIso.cs) cria o UDF e o catálogo de inicialização com IMAPI2FS em segundo plano. Libera os objetos COM em ordem inversa e fecha o fluxo de saída antes da verificação estrutural. O arquivo temporário só recebe o nome definitivo quando as verificações passam. O Oscdimg permanece opcional para falhas COM.
+[WindowsIso](WinForge.Core/Media/WindowsIso.cs) cria o UDF e o catálogo de inicialização com IMAPI2FS em segundo plano. A pasta de origem e os arquivos de boot usam caminhos absolutos estendidos, inclusive quando apenas um arquivo dentro de uma subpasta ultrapassa o limite dos caminhos convencionais. O gravador libera os objetos COM em ordem inversa e fecha o fluxo de saída antes da verificação estrutural. O arquivo temporário só recebe o nome definitivo quando as verificações passam. O Oscdimg permanece opcional para falhas COM.
 
 Os streams de extração, cópia, hash e provisionamento têm escopos de descarte. O disco virtual da ISO usa `SafeFileHandle`. O motor não cria `FileSystemWatcher` na montagem. O arquivo de exclusão mútua da instância, o marcador do trabalho e os marcadores de hive ficam **fora** de `mount-<GUID>`.
 
@@ -63,7 +85,7 @@ Os streams de extração, cópia, hash e provisionamento têm escopos de descart
 
 ## Testes e limites
 
-Na etapa de auditoria, o projeto recebeu **76 novos casos xUnit**. Os 692 casos daquela etapa passaram tanto pelo VSTest no .NET 10.0.15 quanto em execução adicional do xUnit no .NET 8.0.34 x64. O [relatório de validação](VALIDACAO.md) discrimina as contagens atuais, incluindo a ampliação posterior para aplicativos e perfis. Para reproduzir a suíte com o runtime disponível, execute `.\build.ps1` na raiz da solução.
+A revisão mais recente adicionou **64 casos xUnit** aos 792 anteriores. Os **856 testes** passaram no VSTest com .NET 10.0.15 e no xUnit com .NET 8.0.34 x64. O [relatório de validação](VALIDACAO.md) discrimina as contagens e diferencia esses testes dos ensaios anteriores com Windows real. Para reproduzir a suíte com o runtime disponível, execute `.\build.ps1` na raiz da solução.
 
 | Arquivo | Evidência |
 | --- | --- |

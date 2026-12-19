@@ -53,6 +53,8 @@ Para verificar o executável gerado na pasta padrão, execute o comando abaixo e
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\artifacts\win-x64\WinForge.Studio.exe'
 ```
 
+No GitHub Actions, o fluxo manual [Build Release](.github/workflows/release.yml) executa `build.ps1` em modo Release no Windows. A publicação exige que os testes passem e que os arquivos `WinForge.Studio.exe` e `WinForge.Studio.exe.sha256` estejam presentes.
+
 ## Base de conhecimento
 
 As **233 fichas** têm identificador estável, categoria, subcategoria, explicações em português, nível de risco, versões previstas, ação técnica e palavras-chave em português e inglês. Para experimentar a busca, digite **recall**. O [exemplo do inspetor](docs/recall.png) distingue a política de capturas, o recurso opcional e o componente de IA compartilhado.
@@ -88,7 +90,7 @@ pwsh -File .\export-catalog.ps1
 
 A verificação local incluiu a compilação Release, a publicação x64, os testes automatizados e a renderização fora da tela com .NET 8. Neste ambiente havia SDK e runtime .NET 10. O script permite que o processo dos testes use um runtime posterior quando falta o 8. O executável publicado incorpora o runtime 8.
 
-A [recuperação de uma montagem WIM real](VALIDACAO.md#recuperação-em-uma-montagem-real) foi verificada. A homologação completa ainda precisa cobrir geração e instalação de uma nova mídia, integração de drivers e atualizações, download e instalação dos programas do catálogo e boot BIOS/UEFI. A compatibilidade de cada política e das opções experimentais de Setup depende da edição e da compilação. Consulte o [roteiro de homologação](GUIA.md#roteiro-de-homologação-em-vm) antes de usar a mídia.
+A [recuperação de uma montagem WIM real](VALIDACAO.md#recuperação-em-uma-montagem-real) foi verificada. Também foi verificada a [geração e releitura de uma ISO do Windows 11 Pro](VALIDACAO.md#verificação-com-windows-11-pro). A homologação completa ainda precisa cobrir instalação da mídia, integração de drivers e atualizações, download e instalação dos programas do catálogo e boot BIOS/UEFI. A compatibilidade de cada política e das opções experimentais de Setup depende da edição e da compilação. Consulte o [roteiro de homologação](GUIA.md#roteiro-de-homologação-em-vm) antes de usar a mídia.
 
 Veja também as telas de [ajustes](docs/ajustes.png), [instalação](docs/instalacao.png) e [perfis](docs/perfis.png). As capturas mostram a interface WPF renderizada com dados simulados.
 

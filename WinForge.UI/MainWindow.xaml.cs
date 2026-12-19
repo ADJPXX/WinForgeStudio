@@ -42,7 +42,11 @@ public partial class MainWindow : Window
             xmlTimer.Stop();
             if (model.View == 5) RenderXml();
         };
-        model.FocusRequested += title => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollTo(title));
+        model.FocusRequested += title =>
+        {
+            var requested = model.Inspector;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollTo(requested, title));
+        };
         model.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(model.Inspector)) Details.ScrollToHome();
@@ -85,23 +89,23 @@ public partial class MainWindow : Window
         bool compact = height < 640;
         bool docked = CanDock && showDock;
         if (CanDock) overlayOpen = false;
-        double padding = width >= 1300 ? 34 : width >= 990 ? 24 : 16;
+        double padding = width >= 1300 ? 36 : width >= 990 ? 24 : 16;
         double side = Math.Round(Math.Clamp(width * .248, 300, 370));
-        Rail.Width = new GridLength(wide ? 218 : 70);
+        Rail.Width = new GridLength(wide ? 212 : 70);
         DockWidth.Width = new GridLength(docked ? side : 0);
         InspectorPanel.Width = CanDock ? side : Math.Min(370, width - Rail.Width.Value - 36);
         InspectorPanel.Visibility = VisibleWhen(docked || overlayOpen);
         Shade.Visibility = VisibleWhen(overlayOpen);
         InspectorButton.Foreground = (Brush)FindResource(docked || overlayOpen ? "Accent" : "Muted");
-        Toolbar.Height = Brand.Height = compact ? 58 : 72;
+        Toolbar.Height = Brand.Height = compact ? 56 : 68;
         Toolbar.Padding = new Thickness(padding, 0, padding, 0);
-        Workspace.Margin = new Thickness(padding, compact ? 12 : 24, padding, compact ? 10 : 18);
+        Workspace.Margin = new Thickness(padding, compact ? 12 : 26, padding, compact ? 10 : 20);
         PageHeading.Visibility = VisibleWhen(!onStart);
         PageHeading.Margin = new Thickness(0, 0, 0, compact ? 12 : 21);
-        PageTitle.FontSize = compact ? 23 : 27;
+        PageTitle.FontSize = compact ? 23 : 29;
         ConsoleLines.Height = Math.Clamp(Math.Round(height * .235), 105, 250);
         // Deixe espaço para rolar os resultados mesmo com avisos e opções avançadas.
-        AppTools.MaxHeight = Math.Max(175, height - (compact ? 270 : 315));
+        AppTools.MaxHeight = Math.Max(126, height - (compact ? 375 : 460));
         SetLayoutResource("ShowCaption", VisibleWhen(!compact));
         SetLayoutResource("ShowHint", VisibleWhen(!docked));
         SetLayoutResource("ShowNav", VisibleWhen(wide));
@@ -109,24 +113,37 @@ public partial class MainWindow : Window
         double reservedHeight = compact ? 244 : wide && height >= 680 ? 308 : 262;
         SetLayoutResource("NavHeight", Math.Clamp(Math.Floor((height - reservedHeight) / 9), 27, 44));
         SetLayoutResource("ToolNames", VisibleWhen(width >= 900));
+        double available = width - Rail.Width.Value - padding * 2;
+        SetLayoutResource("SearchWidth", Math.Clamp(available - (width >= 900 ? 438 : 298), 180, 410));
+        SetLayoutResource("ProgressWidth", width < 820 ? 62d : 118d);
+
+        double contentWidth = available - DockWidth.Width.Value;
+        SetLayoutResource("ProfileColumns", contentWidth >= 710 ? 2 : 1);
+        SetLayoutResource("PanelPadding", new Thickness(compact || contentWidth < 600 ? 14 : 20));
+        double horizontal = contentWidth < 600 ? 10 : 15, vertical = compact ? 9 : 11;
+        SetLayoutResource("RowPadding", new Thickness(horizontal, vertical, horizontal, vertical));
 
         bool large = width >= 1660 && height >= 1000;
         WelcomeBody.MaxWidth = large ? 1130 : 1000;
-        double center = Math.Min(WelcomeBody.MaxWidth, width - Rail.Width.Value - padding * 2);
+        double center = Math.Min(WelcomeBody.MaxWidth, available);
         bool narrow = center < 790;
-        Hero.Height = Math.Round(Math.Clamp(height * .385, 208, large ? 416 : 342));
-        DiscArt.Margin = narrow ? new Thickness(4, -24, -54, -68) : new Thickness(-32, -24, -38, -68);
-        HeroText.Margin = new Thickness(narrow ? 25 : 48, 0, narrow ? 16 : 8, 0);
-        HeroTitle.FontSize = narrow ? 27 : compact ? 30 : large ? 42 : 36;
-        HeroTitle.Margin = new Thickness(0, compact ? 8 : 16, 0, compact ? 4 : 8);
-        HeroSubtitle.FontSize = narrow || compact ? 13 : 15;
-        HeroSubtitle.LineHeight = narrow || compact ? 20 : 23;
-        OpenAction.Margin = new Thickness(0, compact ? 16 : 26, 0, 0);
-        PresetTitle.Margin = new Thickness(0, compact ? 15 : 32, 0, compact ? 8 : 14);
+        double heroHeight = Math.Clamp(height * .425, 210, large ? 460 : 390);
+        Hero.Height = Math.Round(Math.Min(heroHeight, Math.Max(210, center * .52)));
+        DiscArt.Margin = narrow ? new Thickness(-4, 0, -4, 0) : new Thickness(0);
+        HeroText.Margin = new Thickness(0, 0, narrow ? 6 : 18, 0);
+        HeroTitle.FontSize = Math.Floor(Math.Clamp(Math.Min(center * .059, height * .063), 31, large ? 64 : 56));
+        HeroTitle.LineHeight = Math.Round(HeroTitle.FontSize * 1.13);
+        HeroTitle.Margin = new Thickness(0, 0, 0, compact ? 9 : 15);
+        HeroSubtitle.MaxWidth = large ? 384 : 330;
+        HeroSubtitle.FontSize = narrow || compact ? 14 : large ? 18 : 16;
+        HeroSubtitle.LineHeight = narrow || compact ? 21 : large ? 27 : 24;
+        OpenAction.Margin = new Thickness(0, compact ? 16 : 24, 0, 0);
+        PresetTitle.Margin = height < 680 ? new Thickness(0, 15, 0, 8) : new Thickness(0, 32, 0, 15);
         SetLayoutResource("PresetColumns", center < 515 ? 2 : 4);
         SetLayoutResource("TileFontSize", center < 626 ? 13d : 15d);
-        SetLayoutResource("TileHeight", compact ? 102d : large ? 148d : 132d);
-        SetLayoutResource("TilePadding", new Thickness(center < 626 ? 9 : narrow || compact ? 12 : 18));
+        SetLayoutResource("TileHeight", compact ? 101d : large ? 148d : 134d);
+        SetLayoutResource("TileIconSize", compact ? 30d : 36d);
+        SetLayoutResource("TilePadding", new Thickness(center < 626 ? 9 : narrow || compact ? 12 : 17));
     }
 
     private void SetLayoutResource(string key, object value)
@@ -135,9 +152,6 @@ public partial class MainWindow : Window
     }
 
     private static Visibility VisibleWhen(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
-
-    private void ClipHero(object sender, SizeChangedEventArgs e) =>
-        ((Border)sender).Clip = new RectangleGeometry(new Rect(e.NewSize), 20, 20);
 
     private void ToggleInspector(object sender, RoutedEventArgs args)
     {
@@ -171,7 +185,7 @@ public partial class MainWindow : Window
             WindowState = WindowState.Maximized;
     }
 
-    private void ScrollTo(string title)
+    private void ScrollTo(Help requested, string title)
     {
         ItemsControl? list = model.Page switch
         {
@@ -179,7 +193,9 @@ public partial class MainWindow : Window
             5 => FieldList, 7 => PresetList, _ => null
         };
         if (list == null) return;
-        object? item = list.Items.Cast<IGuide>().FirstOrDefault(c => c.Help.Title == title);
+        var items = list.Items.Cast<IGuide>();
+        object? item = items.FirstOrDefault(c => ReferenceEquals(c.Help, requested))
+            ?? items.FirstOrDefault(c => c.Help.Title == title);
         if (item == null) return;
         if (list is ListBox box)
         {

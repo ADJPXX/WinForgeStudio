@@ -9,9 +9,10 @@ public sealed class OfflineRegistry
 {
     private readonly IHiveAccess access;
     private readonly IProgress<MediaProgress> progress;
+    private readonly MediaEngine? engine;
 
     public OfflineRegistry(MediaEngine engine, IProgress<MediaProgress> progress)
-        : this(new WindowsHiveAccess(engine), progress) { }
+        : this(new WindowsHiveAccess(engine), progress) => this.engine = engine;
 
     internal OfflineRegistry(IHiveAccess access, IProgress<MediaProgress> progress)
     {
@@ -80,6 +81,10 @@ public sealed class OfflineRegistry
 
     internal async Task ApplyAsync(string mount, IEnumerable<Edit> edits, bool oneDrive, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        // Valide a origem antes de recuperar marcadores ou carregar a primeira hive.
+        // O caminho por si só não comprova que a montagem pertence a este motor.
+        engine?.RequireActiveMount(mount);
         foreach (var group in edits.GroupBy(e => e.Hive))
         {
             var session = await OfflineRegistrySession.OpenAsync(mount, group.Key, access, progress, ct)
@@ -104,33 +109,8 @@ public sealed class OfflineRegistry
             }
             ct.ThrowIfCancellationRequested();
         }
-        if (!oneDrive) return;
-        foreach (var folder in new[] { "System32", "SysWOW64" })
-        {
-            ct.ThrowIfCancellationRequested();
-            var path = VerifiedPath(mount, $@"Windows\{folder}\OneDriveSetup.exe");
-            if (File.Exists(path))
-            {
-                progress.Report(new("OneDrive", $"Removendo {folder}\\OneDriveSetup.exe da imagem."));
-                try
-                {
-                    await Failure.RetrySharingAsync(() =>
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        var attributes = File.GetAttributes(path);
-                        if ((attributes & FileAttributes.ReadOnly) != 0)
-                            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
-                        File.Delete(path);
-                    }).ConfigureAwait(false);
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    throw new IOException($"O Windows negou a remoção de {folder}\\OneDriveSetup.exe da imagem. " +
-                        "A geração foi interrompida para evitar uma remoção incompleta do OneDrive. " + ex.Message, ex);
-                }
-                progress.Report(new("OneDrive", $"Instalador removido de {folder}."));
-            }
-        }
+        if (oneDrive)
+            await OneDriveInstaller.RemoveAsync(mount, engine, progress, ct).ConfigureAwait(false);
     }
 }
 
@@ -194,7 +174,7 @@ internal sealed class WindowsHiveAccess(MediaEngine engine) : IHiveAccess
             _ => throw new InvalidDataException("Tipo de valor inválido.")
         };
         bool service = relative.Contains(@"\Services\", StringComparison.OrdinalIgnoreCase)
-                       && edit.Hive == Hive.System && edit.Name == "Start";
+                       && edit.Hive == Hive.System && edit.Name.Equals("Start", StringComparison.OrdinalIgnoreCase);
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         // Só abra uma raiz existente. CreateSubKey em HKLM poderia criar uma chave no host.
         using var hive = machine.OpenSubKey(OfflineRegistry.Root(token)[5..], true)

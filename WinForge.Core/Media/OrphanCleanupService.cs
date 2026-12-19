@@ -12,8 +12,17 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
     private async Task<MountedWim[]> InventoryAsync(CancellationToken ct) =>
         DismFormat.Mounts(await run("Verificar montagens", ct, "/Get-MountedImageInfo").ConfigureAwait(false));
 
-    private static MountedWim? Owned(MountedWim[] inventory, MountRecord record) =>
-        MediaEngine.FindOwned(inventory, record.Mount, record.Image, record.Index);
+    private static MountedWim? Owned(MountedWim[] inventory, MountRecord record)
+    {
+        var owned = MediaEngine.FindOwned(inventory, record.Mount, record.Image, record.Index);
+        // Antes de editar, remontar ou descartar, verificar também se uma montagem
+        // alheia passou a conter ou usar arquivos da árvore que seria desmontada.
+        if (inventory.Any(row => row != owned &&
+            (MediaEngine.IsInside(record.Mount, row.Mount) || MediaEngine.IsInside(row.Mount, record.Mount) ||
+             MediaEngine.IsInside(record.Mount, row.Image) || MediaEngine.IsInside(row.Mount, record.Image))))
+            throw new IOException("Há uma montagem sobreposta à área de trabalho. Operação bloqueada e diário preservado.");
+        return owned;
+    }
 
     // Uma saída bem-sucedida de /Mount-Image ou /Remount-Image pode preceder
     // a atualização do inventário. Só aguardar o estado transitório do próprio alvo.
@@ -58,14 +67,16 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
     {
         if (inventory.Any(row => MediaEngine.IsInside(record.Mount, row.Mount) ||
                                  MediaEngine.IsInside(record.Mount, row.Image) ||
-                                 Path.GetFullPath(row.Image).Equals(record.Image, StringComparison.OrdinalIgnoreCase)))
+                                 MediaEngine.SamePath(row.Image, record.Image)))
             throw new IOException("Há outra montagem usando arquivos da sessão. A pasta foi preservada.");
     }
 
     internal async Task RequireWorkspaceIdleAsync(string workspace, CancellationToken ct)
     {
         var inventory = await InventoryAsync(ct).ConfigureAwait(false);
-        if (inventory.Any(row => MediaEngine.IsInside(workspace, row.Mount) || MediaEngine.IsInside(workspace, row.Image)))
+        if (inventory.Any(row => MediaEngine.IsInside(workspace, row.Mount) ||
+                                 MediaEngine.IsInside(row.Mount, workspace) ||
+                                 MediaEngine.IsInside(workspace, row.Image)))
             throw new IOException("Há uma montagem sem identificação segura nesta sessão. A pasta foi preservada.");
     }
 

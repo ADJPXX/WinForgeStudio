@@ -347,12 +347,16 @@ public sealed class WimMountManagerTests : IDisposable
     [InlineData("montagem")]
     [InlineData("arquivo")]
     [InlineData("ambigua")]
+    [InlineData("indiceDuplicado")]
+    [InlineData("nomeDuplicado")]
     public async Task UntrustedJournalDoesNotReachDism(string part)
     {
         Save();
         switch (part)
         {
             case "conteudo": File.WriteAllText(Journal, "{"); break;
+            case "indiceDuplicado": File.WriteAllText(Journal, "{\"Index\":7," + JsonSerializer.Serialize(record)[1..]); break;
+            case "nomeDuplicado": File.WriteAllText(Journal, "{\"mount\":\"outra\"," + JsonSerializer.Serialize(record)[1..]); break;
             case "identificador": File.WriteAllText(Marker, Guid.NewGuid().ToString("N")); break;
             case "montagem": File.WriteAllText(Journal, JsonSerializer.Serialize(record with { Mount = parent })); break;
             case "arquivo": File.WriteAllText(Journal, JsonSerializer.Serialize(record with { Image = Path.Combine(parent, "outro.wim") })); break;
@@ -370,6 +374,40 @@ public sealed class WimMountManagerTests : IDisposable
         listing = () => "Mounted images:\r\nMount Dir : C:\\offline";
         await Assert.ThrowsAsync<InvalidDataException>(() => manager.RecoverAsync(workspace, default));
         listing = null;
+        await Assert.ThrowsAsync<IOException>(() => manager.RecoverAsync(workspace, default));
+        Assert.Empty(Changes);
+        Assert.True(File.Exists(Journal));
+    }
+
+    [Fact]
+    public async Task LostJournalCannotHideAnExternalMountUsingOriginalMedia()
+    {
+        string original = Directory.CreateDirectory(Path.Combine(workspace, "Original")).FullName;
+        try
+        {
+            inventory.Add(Other with { Image = Path.Combine(original, "sources", "install.wim") });
+            await Assert.ThrowsAsync<IOException>(() => manager.RecoverAsync(workspace, default));
+            Assert.Empty(Changes);
+            Assert.True(Directory.Exists(original));
+            inventory.Clear();
+            await manager.RecoverAsync(workspace, default);
+        }
+        finally { Directory.Delete(original, false); }
+    }
+
+    [Theory]
+    [InlineData("nested")]
+    [InlineData("parent")]
+    [InlineData("image")]
+    public async Task OverlappingMountsBlockEvenTargetedDiscard(string relation)
+    {
+        Save();
+        inventory.Add(relation switch
+        {
+            "nested" => Other with { Mount = Path.Combine(record.Mount, "temporario") },
+            "parent" => Other with { Mount = workspace },
+            _ => Other with { Image = Path.Combine(record.Mount, "outro.wim") }
+        });
         await Assert.ThrowsAsync<IOException>(() => manager.RecoverAsync(workspace, default));
         Assert.Empty(Changes);
         Assert.True(File.Exists(Journal));

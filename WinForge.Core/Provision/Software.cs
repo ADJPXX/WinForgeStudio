@@ -82,11 +82,19 @@ public static partial class Provision
 
     private static void RequireLocal(string source)
     {
+        if (!Path.IsPathFullyQualified(source) || source[1] != ':' || source.AsSpan(2).Contains(':') ||
+            !Supported(source) || new DriveInfo(source[..2]).DriveType == DriveType.Network)
+            throw new ArgumentException("Escolha um arquivo local .exe, .msi, .msix, .ps1 ou .bat.");
+        source = Path.GetFullPath(source);
         StudioSession.RequireExternalPath(source);
-        if (!Path.IsPathFullyQualified(source) || source[1] != ':' || source[2..].Contains(':') ||
-            !Supported(source) || !File.Exists(source) ||
-            File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
-            throw new ArgumentException("Escolha um arquivo local existente .exe, .msi, .msix, .ps1 ou .bat, sem links.");
+        // Verificar do volume à folha evita atravessar uma junção para uma montagem
+        // temporária ou para um caminho de rede antes de rejeitar a origem.
+        for (int i = 3; i < source.Length; i++)
+            if (source[i] == Path.DirectorySeparatorChar &&
+                File.GetAttributes(source[..i]).HasFlag(FileAttributes.ReparsePoint))
+                throw new ArgumentException("A pasta do instalador não pode conter links ou junções.");
+        if (!File.Exists(source) || File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+            throw new ArgumentException("Escolha um instalador existente sem links.");
     }
 
     // Examina a assinatura textual do empacotador. Nunca inicia o instalador no computador de preparação.
@@ -111,11 +119,16 @@ public static partial class Provision
         RequireLocal(path);
         path = Path.GetFullPath(path);
         string name = Path.GetFileName(path);
-        await using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (file.Length == 0) throw new InvalidDataException("Arquivo de instalação vazio.");
-        byte[] header = new byte[(int)Math.Min(file.Length, 512 * 1024)];
-        await file.ReadExactlyAsync(header, ct).ConfigureAwait(false);
-        file.Position = 0;
+        byte[] header = [];
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            header = new byte[(int)Math.Min(file.Length, 512 * 1024)];
+            await file.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+            file.Position = 0;
+        }
         string hash = Convert.ToHexString(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
         string args = Suggest(name, header);
         var (action, command, warning) = Path.GetExtension(path).ToLowerInvariant() switch
@@ -135,6 +148,20 @@ public static partial class Provision
             Risk.Advanced, $"{path}\nSHA-256 {hash}\n{command} <arquivo> {args}".Trim()));
     }
 
+    private static bool BalancedQuotes(string args, bool batch)
+    {
+        bool quoted = false;
+        int backslashes = 0;
+        foreach (char c in args)
+        {
+            // O CRT interpreta uma aspa após um número ímpar de barras como literal.
+            // No cmd.exe, as barras não escapam aspas.
+            if (c == '"' && (batch || backslashes % 2 == 0)) quoted = !quoted;
+            backslashes = c == '\\' ? backslashes + 1 : 0;
+        }
+        return !quoted;
+    }
+
     public static void Validate(SetupOptions o, IReadOnlyList<Software> apps, IReadOnlyList<string> commands)
     {
         ValidateSetup(o);
@@ -142,7 +169,8 @@ public static partial class Provision
             throw new ArgumentException("A fila contém um comando de energia fora do catálogo.");
         foreach (var app in apps)
         {
-            if (string.IsNullOrWhiteSpace(app.Source) || string.IsNullOrWhiteSpace(app.Name) || app.Name.Any(char.IsControl))
+            if (app is null || app.Arguments is null || app.Sha256 is null || string.IsNullOrWhiteSpace(app.Source) ||
+                string.IsNullOrWhiteSpace(app.Name) || app.Name.Any(char.IsControl))
                 throw new ArgumentException("A fila contém um programa sem origem ou nome válido.");
             var known = Catalog.SingleOrDefault(c => c.Source == app.Source);
             if (known is null)
@@ -156,11 +184,13 @@ public static partial class Provision
 
             bool batch = app.Source.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             if (!Regex.IsMatch(app.Arguments, @"\A[\p{L}\p{N} _=+.:,()/\\""@\-]{0,2048}\z") ||
-                app.Arguments.Count(c => c == '"') % 2 != 0 || (batch && app.Arguments.IndexOfAny(['(', ')']) >= 0))
+                !BalancedQuotes(app.Arguments, batch) || (batch && app.Arguments.IndexOfAny(['(', ')']) >= 0))
                 throw new ArgumentException($"Argumentos inválidos em {app.Name}. Remova operadores de shell, variáveis, quebras de linha e aspas sem par.");
             if (app.Source.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) && (o.SetupComplete || app.Arguments.Length > 0))
                 throw new ArgumentException("Use o primeiro logon e deixe os argumentos vazios para MSIX.");
-            if (o.SetupComplete && app.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && app.Arguments.Length == 0)
+            if (o.SetupComplete && (known != null || app.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                app.Source.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) &&
+                app.Arguments.All(c => c is ' ' or '"'))
                 throw new ArgumentException($"Informe argumentos silenciosos para {app.Name} antes de usar SetupComplete.");
         }
     }

@@ -23,6 +23,7 @@ public sealed class ImageWorkflowTests : IDisposable
         public ImageSource? Source { get; private set; }
         public List<(int Index, bool Advanced)> Reads { get; } = [];
         public List<BuildRequest> Builds { get; } = [];
+        public bool FailNextOpen { get; set; }
         public Task InitializeAsync(CancellationToken ct) => Task.CompletedTask;
         public Task RecoverOrphansAsync(CancellationToken ct) => throw new InvalidOperationException("Recuperação inesperada.");
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -30,6 +31,11 @@ public sealed class ImageWorkflowTests : IDisposable
         public Task<ImageSource> OpenAsync(string path, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (FailNextOpen)
+            {
+                FailNextOpen = false;
+                throw new InvalidDataException("Mídia incompleta");
+            }
             // Na segunda mídia o antigo índice do Pro agora aponta para o Home.
             Source = new(path, "install.wim", "media",
                 newer ? [Home with { Index = 6 }, Pro with { Index = 9 }] : [Home, Pro],
@@ -114,6 +120,33 @@ public sealed class ImageWorkflowTests : IDisposable
             Assert.Empty(Dialogs.Errors);
             Assert.Empty(Dialogs.Answers);
         }
+    }
+
+    [Fact]
+    public async Task FailedReplacementKeepsTheCurrentEditionAndItsSelections()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        vm.Page = 1;
+        await vm.OpenCommand.ExecuteAsync(null);
+        await workflow.SelectProAsync();
+        var previous = vm.Primary;
+        var row = vm.Components.Single(c => c.Item is Component { Name: Copilot });
+        row.Selected = true;
+        vm.Options.Single(f => f.Secret).Password = "temporária";
+        workflow.Session.FailNextOpen = true;
+        await vm.OpenCommand.ExecuteAsync(null);
+        Assert.Contains("Mídia incompleta", Assert.Single(workflow.Dialogs.Errors));
+        workflow.Dialogs.Errors.Clear();
+        Assert.Same(previous, vm.Primary);
+        Assert.Contains(row, vm.Components);
+        Assert.True(row.Selected);
+        Assert.Equal("temporária", vm.Options.Single(f => f.Secret).Password);
+        Assert.True(vm.Idle);
+        await vm.OpenCommand.ExecuteAsync(null);
+        Assert.Empty(vm.Options.Single(f => f.Secret).Password);
+        Assert.Empty(vm.Review);
+        Assert.Equal(Home, vm.Primary?.Data);
     }
 
     [Fact]

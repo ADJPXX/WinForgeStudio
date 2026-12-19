@@ -29,7 +29,7 @@ Na [janela compacta](docs/compacta.png), a barra lateral mostra apenas ícones. 
 
 ## Primeira imagem
 
-1. Em **Imagem**, escolha **Abrir imagem**. Para uma ISO, o WinForge abre o disco em modo de leitura e copia seu conteúdo. Mantenha o arquivo de origem acessível até o fim da sessão.
+1. Em **Imagem**, escolha **Abrir imagem**. Para uma ISO, o WinForge abre o disco em modo de leitura e copia seu conteúdo. Mantenha o arquivo de origem acessível até o fim da sessão. Ao trocar de imagem, reserve espaço para as duas cópias durante a validação. Se a leitura da nova mídia falhar, a imagem anterior continuará disponível.
 2. Confira nome, versão, arquitetura, tamanho e índice das edições. Selecione a principal e desmarque as demais para produzir uma imagem de edição única. Ao mudar de principal, a seleção anterior pode continuar entre as edições mantidas.
 3. Busque por **extensões** e abra o resultado dos ajustes do Explorer. Leia o inspetor antes de marcar a opção. Clique em **Revisar** na barra superior para conferir o resumo em **Construir**.
 4. Escolha uma saída ISO com nome novo. Acompanhe a etapa atual no console. Salve o log e o SHA-256 exibido depois da geração.
@@ -101,7 +101,9 @@ Os ajustes de máquina usam as hives offline `SOFTWARE` e `SYSTEM`. A configura�
 
 Em **Serviços**, marque somente as linhas que devem mudar. **Automático** grava `Start=2`, **Manual** grava `Start=3` e **Desativado** grava `Start=4`. Um serviço manual ainda pode iniciar por solicitação ou gatilho. Se o serviço não existir naquela edição, desmarque-o e repita a geração.
 
-Revise o ajuste do OneDrive separadamente. Ele altera políticas e remove `OneDriveSetup.exe` de `System32` e `SysWOW64` quando presente. Arquivos protegidos podem provocar falha e uma atualização posterior pode restaurar componentes. Confirme que nenhum usuário depende da sincronização ou do backup de pastas.
+Revise o ajuste do OneDrive separadamente. Ele esvazia o comando de instalação para novos usuários, aplica a política de bloqueio da sincronização e remove `OneDriveSetup.exe` de `System32` e `SysWOW64` quando presente. O WinForge trata arquivos protegidos na cópia montada e verifica a remoção antes de salvar. Se ainda houver uma falha, consulte **Abrir logs** e procure a etapa **OneDrive** e o código Win32. Mantenha as permissões das pastas do Windows intactas.
+
+Uma atualização posterior pode restaurar componentes. Confirme que nenhum usuário depende da sincronização ou do backup de pastas. Para testar a mídia, inicie uma VM com um perfil novo e confira se o instalador do OneDrive ficou ausente no primeiro login.
 
 Os comandos de energia selecionados entram antes dos instaladores na fila do Windows de destino. Avalie consumo, temperatura, autonomia e desempenho no equipamento final. Uma alteração de prioridade ou de plano de energia não garante menor latência.
 
@@ -156,6 +158,8 @@ Os [quatro perfis rápidos](WinForge.KnowledgeBase/Presets.json) substituem as e
 4. Confira os avisos. Uma nova versão de um Appx só é proposta quando a [família do pacote](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/package-identity-overview), inclusive o identificador do editor, é única e a arquitetura e o recurso coincidem. Componentes ausentes ou protegidos e instaladores ausentes ou alterados são sinalizados. Confirme para carregar as escolhas compatíveis ou recuse para preservar a seleção atual. Veja todos os avisos no console.
 5. Revise **Construir**, adicione novamente os arquivos que mudaram de pasta e confira as escolhas de instalação. A senha, a confirmação de apagamento, a autorização de pacotes e o caminho do arquivo de saída precisam ser fornecidos novamente quando aplicáveis. Carregar um perfil não inicia a geração.
 
+Ao editar um perfil manualmente, defina cada propriedade JSON uma única vez. O aplicativo recusa campos duplicados para evitar interpretações ambíguas. Ao salvar, ele grava uma cópia temporária na mesma pasta e só substitui o arquivo anterior depois de concluir a escrita.
+
 ![Tela de perfis, com comandos de gravação e abertura de arquivos JSON](docs/perfis.png)
 
 Ao carregar um perfil antigo, o aplicativo converte os identificadores conhecidos. O ajuste legado `diagnostics` usava o nível 1 de diagnóstico. Seu sucessor, `priv-minimize-diagnostic-data`, solicita o nível 0 nas edições compatíveis. Recuse a confirmação para importar o restante do perfil sem essa alteração. Se um arquivo contiver os dois nomes para a mesma opção, corrija a duplicação antes de importá-lo.
@@ -188,7 +192,7 @@ Se o log mostrar **Needs Remount**, o DISM ainda reconhece a montagem, mas preci
 
 O aplicativo compara diretório, imagem e índice com o DISM. Ele só tenta a limpeza global de uma montagem inválida se o descarte direcionado falhar e o inventário confirmar que ela é a única montagem. Evite iniciar outra ferramenta de manutenção em paralelo. Se a saída de um processo não puder ser confirmada, encerre o aplicativo e reabra para repetir a verificação.
 
-Use **Exportar log** quando a operação terminar. O console mostra até 600 linhas recentes. O histórico para exportação conserva até 25 mil linhas e 4 milhões de caracteres, com aviso se linhas antigas foram descartadas. Ele pode revelar caminhos e nomes de programas. Guarde-o em uma pasta externa ao projeto.
+Use **Exportar log** quando a operação terminar e escolha um arquivo `.log`. Se a escrita for cancelada antes da substituição, o log anterior será preservado. O console mostra até 600 linhas recentes. O histórico para exportação conserva até 25 mil linhas e 4 milhões de caracteres, com aviso se linhas antigas foram descartadas. Ele pode revelar caminhos e nomes de programas. Guarde-o em uma pasta externa ao projeto.
 
 Se a recuperação falhar, feche janelas que estejam usando a pasta temporária e tente novamente. Preserve os marcadores e o log. **Não apague manualmente pastas montadas.** Para diagnóstico em um terminal elevado, estes comandos apenas consultam o estado. Confira também o [guia de manutenção de imagens DISM](https://learn.microsoft.com/pt-br/windows-hardware/manufacture/desktop/dism-image-management-command-line-options-s14?view=windows-11).
 

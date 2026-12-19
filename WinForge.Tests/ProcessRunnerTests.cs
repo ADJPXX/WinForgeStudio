@@ -41,6 +41,37 @@ public sealed class ProcessRunnerTests
     }
 
     [Fact]
+    public void CommandLengthIncludesTheTerminatorAndQuoteEscaping()
+    {
+        const string exe = @"C:\app.exe";
+        string full = new('x', 32766 - exe.Length - 3);
+        Assert.Equal(32766, ProcessRunner.CommandLine(exe, [full]).Length);
+        Assert.Throws<ArgumentException>(() => ProcessRunner.CommandLine(exe, [full + "x"]));
+        Assert.Throws<ArgumentException>(() => ProcessRunner.CommandLine(exe, [full[..^1] + "\""]));
+        Assert.Throws<ArgumentException>(() => ProcessRunner.CommandLine(exe, [full, ""]));
+    }
+
+    [Fact]
+    public async Task PendingKernelWaitSurvivesDisposalOfTheProcessWrapper()
+    {
+        using var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
+        using var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        using var error = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        using var job = Win32JobObject.Create();
+        using var childInput = input.ClientSafePipeHandle;
+        using var childOutput = output.ClientSafePipeHandle;
+        using var childError = error.ClientSafePipeHandle;
+        using var child = job.Start(Shell, ProcessRunner.CommandLine(Shell, Script("Start-Sleep -Seconds 30")),
+            Environment.SystemDirectory, childInput, childOutput, childError);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var wait = Win32JobObject.WaitForSignalAsync(child, timeout.Token);
+        Assert.False(wait.IsCompleted);
+        child.Dispose();
+        job.Dispose();
+        await wait;
+    }
+
+    [Fact]
     public async Task UnterminatedLongLineIsLimitedBeforeBuildingTheWholeString()
     {
         const string oversized = "[Console]::Out.Write(('x' * 1048577)); Start-Sleep -Seconds 40";

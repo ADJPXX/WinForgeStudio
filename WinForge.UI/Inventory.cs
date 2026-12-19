@@ -1,4 +1,3 @@
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WinForge.Core;
@@ -95,7 +94,7 @@ public sealed partial class StudioViewModel
             IEnumerable<Choice> rows = Components.Concat(staged);
             if (HasOneDrive) rows = rows.Append(oneDrive);
             if (KindIndex == 5) rows = Unconfirmed();
-            string text = AppFilter.Trim();
+            string text = SearchIndex.Normalize(AppFilter.Trim());
             return rows.Where(row => Accept(row.Help) && (KindIndex switch
                 {
                     1 => row.Group == "Feature",
@@ -103,8 +102,7 @@ public sealed partial class StudioViewModel
                     3 => row.Group == "Package",
                     4 or 5 => true,
                     _ => row.Group == "Appx" || row == oneDrive
-                }) && (text.Length == 0 || CultureInfo.CurrentCulture.CompareInfo.IndexOf(row.Help.SearchText, text,
-                    CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0))
+                }) && (text.Length == 0 || SearchIndex.For(row.Help).Contains(text)))
                 .OrderBy(Priority).ThenBy(row => row.Label, StringComparer.CurrentCultureIgnoreCase);
         }
     }
@@ -131,6 +129,7 @@ public sealed partial class StudioViewModel
 
     private void ResetInventory()
     {
+        searchRows = null;
         inventory = null;
         Components.Clear();
         staged.Clear();
@@ -164,6 +163,17 @@ public sealed partial class StudioViewModel
                 $@"Program Files\WindowsApps\{id}\AppxManifest.xml") with { Category = "Arquivos na imagem" };
             return new Choice(id, help, "Appx", "Apenas arquivos  •  Somente leitura", Changed) { Available = false };
         }).ToArray();
+
+        // Dois idiomas ou arquiteturas podem compartilhar a mesma ficha e o mesmo título.
+        foreach (var group in entries.Concat(observed).GroupBy(c => c.Label, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() < 2) continue;
+            foreach (var row in group)
+            {
+                var identity = row.Item is Component component ? component.Name : (string)row.Item;
+                row.SetHint($"{row.Hint}  •  {identity}");
+            }
+        }
 
         inventory = result;
         var batching = batch;
