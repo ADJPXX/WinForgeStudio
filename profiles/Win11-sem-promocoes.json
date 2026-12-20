@@ -1,0 +1,13 @@
+{
+  "Version": 2,
+  "Tweaks": {
+    "ui-minimal-start-pins": 0,
+    "priv-reduce-promoted-apps": 0
+  },
+  "FirstSignInApps": [
+    "appx-whatsapp",
+    "appx-adobe-express",
+    "appx-linkedin",
+    "appx-spotify"
+  ]
+}

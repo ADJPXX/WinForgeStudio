@@ -48,6 +48,8 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
         ct.ThrowIfCancellationRequested();
         WimMountManager.EnsureUnloaded(workspace);
         var owned = Owned(await InventoryAfterMountAsync(workspace, record, ct).ConfigureAwait(false), record);
+        if (owned != null && Is(owned, "Needs Remount"))
+            throw new PendingRemountException($"A montagem ainda requer remontagem. Estado no DISM • {owned.Status}. {record.Mount}");
         if (owned == null || !Is(owned, "OK") || !Directory.Exists(record.Mount))
             throw new IOException($"A montagem não está disponível para edição. Estado no DISM • {owned?.Status ?? "ausente"}. {record.Mount}");
         WimMountManager.Validate(workspace, record);
@@ -80,7 +82,7 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
             throw new IOException("Há uma montagem sem identificação segura nesta sessão. A pasta foi preservada.");
     }
 
-    internal async Task RecoverOneAsync(string workspace, MountRecord record, CancellationToken ct)
+    internal async Task RecoverOneAsync(string workspace, MountRecord record, CancellationToken ct, bool allowGlobalCleanup = true)
     {
         ct.ThrowIfCancellationRequested();
         WimMountManager.Validate(workspace, record);
@@ -110,7 +112,7 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
                     log($"A remontagem não normalizou o estado. Tentando descartar apenas a cópia temporária desta sessão ({discards}/3).");
                 args = ["/Unmount-Image", "/MountDir:" + record.Mount, "/Discard"];
             }
-            else if (Is(owned, "Invalid") && globalAttempts < 2)
+            else if (Is(owned, "Invalid") && allowGlobalCleanup && globalAttempts < 2)
             {
                 // São comandos globais. Não repeti-los após o desaparecimento do alvo
                 // nem se outra montagem tiver surgido. /Cleanup-Wim é a alternativa legada.

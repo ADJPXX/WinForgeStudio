@@ -204,7 +204,7 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         });
     }
 
-    internal async Task RecoverAsync(string workspace, CancellationToken ct)
+    internal async Task RecoverAsync(string workspace, CancellationToken ct, bool allowGlobalCleanup = true)
     {
         ct.ThrowIfCancellationRequested();
         using var lease = Acquire(workspace);
@@ -214,7 +214,7 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         {
             ct.ThrowIfCancellationRequested();
             var record = await ReadAsync(workspace, path, ct).ConfigureAwait(false);
-            await cleanup.RecoverOneAsync(workspace, record, ct).ConfigureAwait(false);
+            await cleanup.RecoverOneAsync(workspace, record, ct, allowGlobalCleanup).ConfigureAwait(false);
             await ForgetAsync(workspace, path, record).ConfigureAwait(false);
         }
 

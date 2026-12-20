@@ -58,6 +58,16 @@ public record Preset(string Name, string Summary, string[] Ids);
 
 public static partial class Catalog
 {
+    public const string StartLayoutPath = @"%SystemRoot%\WinForge\LayoutModification.json";
+    public const string StartLayout = """
+        {
+          "applyOnce": true,
+          "pinnedList": [
+            { "packagedAppId": "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" },
+            { "desktopAppLink": "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\File Explorer.lnk" }
+          ]
+        }
+        """;
     public const string HibernateCommand = "powercfg.exe /hibernate off";
     public const string PerformanceCommand = "powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 83abe1ce-4b2e-4a34-be47-40cc631549fa && powercfg.exe /setactive 83abe1ce-4b2e-4a34-be47-40cc631549fa";
     private const string WinPolicy = @"Policies\Microsoft\Windows\";
@@ -100,6 +110,7 @@ Windows\SysWOW64\OneDriveSetup.exe";
     {
         var diff = string.Join("\n\n", edits.Select(e => e.Describe()));
         if (id == "onedrive") diff += "\n\n" + OneDriveFiles;
+        if (id == "minimal-pins") diff += "\n\n" + StartLayoutPath + "\n" + StartLayout;
         return new(id, new(title, category, what, why, caveat, risk, diff), edits);
     }
 }

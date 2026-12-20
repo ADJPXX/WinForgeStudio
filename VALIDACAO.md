@@ -2,16 +2,20 @@
 
 ## Resultado da compilação e dos testes
 
-A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. A execução pelo VSTest usou o runtime .NET 10.0.15. A publicação autossuficiente inclui o .NET 8. A suíte passou tanto no VSTest quanto em execução adicional pelo xUnit no .NET 8.0.34. Em cada execução houve **856 testes aprovados, nenhuma falha e nenhum teste ignorado**. A compilação da solução foi concluída sem erros ou avisos. Veja o [relatório da auditoria](AUDITORIA.md) para os resultados de resiliência.
+A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. O VSTest executou **998 testes aprovados, nenhuma falha e nenhum teste ignorado** com .NET 10.0.15. A compilação teve zero avisos e erros. O executável autossuficiente inclui o .NET 8. O [relatório de auditoria](AUDITORIA.md) registra a etapa anterior de revisão.
 
 | Conjunto | Testes | Escopo |
 | --- | ---: | --- |
+| AppExclusionTests | 24 | Identidades exatas, perfis, lista de fixados, famílias por publicador, proteção de pacotes e conferência após remoção |
 | AuditRegressionTests | 23 | Perfis ambíguos, escrita atômica, caminhos estendidos, seleção de componentes, busca e exportação direta |
-| CatalogTests | 245 | Fichas, operações de Registro, serviços, componentes e perfis |
-| MetadataTests | 245 | Contrato de cada ficha, distribuição, duplicatas, compatibilidade, busca, migração e exportação |
+| AutomaticRecoveryTests | 25 | Bloqueios transitórios, limites de tentativas, exclusão mútua, cancelamento, falhas simultâneas e preservação do erro ao gerar |
+| AutomaticRecoveryUiTests | 8 | Comando WPF, preferência na inicialização, arquivo JSON bloqueado e inventário Appx parcial |
+| CatalogTests | 272 | Fichas, operações de Registro, serviços, componentes e perfis |
+| DesktopInventoryTests | 9 | Leitura offline das duas chaves Uninstall em hives de teste, cancelamento e entradas inválidas |
+| MetadataTests | 272 | Contrato de cada ficha, distribuição, duplicatas, compatibilidade, busca, migração e exportação |
 | MediaTests | 46 | Argumentos e interpretação do DISM, proteções e mídia |
-| ImageAppsTests | 27 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
-| ImageWorkflowTests | 11 | Escolha da edição antes da inspeção, cache por ISO, troca de mídia, pesquisa, salvamento e restauração do perfil |
+| ImageAppsTests | 33 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
+| ImageWorkflowTests | 14 | Escolha da edição antes da inspeção, cache por ISO, troca de mídia, pesquisa, salvamento e restauração do perfil |
 | ProfileReuseTests | 18 | Perfis antigos e atuais, gravação segura, arquivos ausentes ou alterados e correspondência entre mídias |
 | ProvisionTests | 47 | XML, argumentos de instalação e provisionamento |
 | SessionTests | 49 | Validação, sessões, recuperação e perfis |
@@ -19,7 +23,8 @@ A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e al
 | ProcessRunnerTests | 12 | Processos reais, descendentes, falha de leitor, limites de saída e tempo |
 | MountProcessTests | 11 | Escopo dos auxiliares, pipes herdados, cancelamento, códigos de sucesso e erro |
 | OfflineRegistrySessionTests | 29 | Encerramento, recuperação de hives, marcas WIM e remoção do OneDrive com bloqueios, cancelamento, hardlinks, diretórios e montagens de outra sessão |
-| WimMountManagerTests | 41 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
+| WimMountManagerTests | 42 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
+| RecoveryPreferencesTests | 12 | Leitura e gravação da preferência local, integridade do arquivo e rejeição de formatos inválidos |
 | ResilienceTests | 23 | Semáforos, fechamento, arquivos em uso, pastas e propagação de erros |
 | UiRecoveryTests | 6 | Comandos WPF, cancelamento, fechamento, histórico limitado, persistência do log, falha de gravação e ocultação de senha |
 | WindowsIsoTests | 10 | Geração nativa, conteúdo em caminhos longos, boot BIOS e UEFI, carregador sem confirmação, hash, cancelamento e critérios de inspeção de WIM |
@@ -28,7 +33,7 @@ Para reproduzir a execução, use `.\build.ps1` na pasta da solução. O resulta
 
 Os testes de remoção usam arquivos temporários. O teste de preservação do arquivo compartilhado cria dois nomes para o mesmo arquivo em NTFS. Ambientes isolados que proíbem hardlinks podem recusar essa criação. O ensaio no Windows preservou o conteúdo e o atributo de somente leitura do segundo nome.
 
-## Desempenho da busca
+## Medição anterior de desempenho da busca
 
 Foram comparados o pacote de fontes anterior e o código revisado em cópias WPF isoladas no mesmo computador, com .NET 8.0.34 e sem imagem carregada. Cada rodada atribuiu 100 consultas a `StudioViewModel.Query` e leu `Results.Count`. A sequência repetiu dez vezes os termos “telemetria”, “onedrive”, “impressora”, “câmera”, “disk”, “Store”, “xbox”, “windows”, “clipchamp” e “recall”. A primeira rodada serviu de aquecimento. A tabela apresenta a mediana das três rodadas seguintes, com tempo medido por `Stopwatch` e alocações por `GC.GetAllocatedBytesForCurrentThread`.
 
@@ -41,13 +46,25 @@ A medição cobre o processamento da busca após o aquecimento. O tempo de desen
 
 ## Interface adaptável
 
-O teste gráfico produziu 308 renderizações WPF com dados de exemplo, em processo isolado e sem abrir a janela de produção. Foram 22 estados em cada uma das 14 áreas de conteúdo, de 634 × 501 a 2560 × 1400 unidades lógicas. A área de conteúdo exclui as bordas e a barra de título da janela. O tamanho mínimo da janela é de 650 × 540.
+Na versão anterior, o teste gráfico produziu 308 renderizações WPF com dados de exemplo, em processo isolado e sem abrir a janela de produção. Foram 22 estados em cada uma das 14 áreas de conteúdo, de 634 × 501 a 2560 × 1400 unidades lógicas. A área de conteúdo exclui as bordas e a barra de título da janela. O tamanho mínimo da janela é de 650 × 540.
 
 O teste percorreu as nove seções, a pesquisa, o console, o estado ocupado e as telas com e sem imagem. Também abriu os detalhes do OneDrive, verificou que a seleção anterior foi mantida e conferiu o nome da edição no seletor. A coleta não registrou avisos de vinculação de dados. Confira a [tela inicial compacta](docs/compacta.png) e o [inspetor sobreposto](docs/inspetor.png).
 
 As renderizações verificam o conteúdo e a disposição dos controles. A interação com janelas nativas, a troca entre monitores com escalas diferentes e o fluxo completo de elevação do executável não foram exercitados nesse teste.
 
+## Recuperação automática
+
+Os testes simularam sessões com pendências, falhas de leitura e erros do DISM. O descarte direcionado de uma montagem inválida preservou o diário quando a liberação falhou, sem recorrer à limpeza global na tentativa adicional. O cancelamento durante a espera interrompeu as tentativas. Uma falha ao gravar a imagem continuou visível após a limpeza e a geração só foi chamada uma vez.
+
+O teste de perfil abriu um arquivo JSON temporário com acesso exclusivo, liberou o bloqueio após o aviso no log e confirmou a leitura sem repetir a caixa de diálogo. A preferência foi recarregada antes da inicialização de uma nova sessão de teste.
+
+O controle foi renderizado em WPF nos estados ativado e desativado em 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860, sem avisos de associação de dados. A verificação usou uma sessão simulada. Não houve nova montagem elevada de uma imagem real para testar esta opção.
+
 ## Aplicativos e perfis JSON
+
+A ampliação de Apps da ISO acrescentou 96 casos ao conjunto de 856 testes. A suíte cobre a seleção por filtro, o perfil de exemplo e o plano de construção. O cenário de primeiro acesso foi testado também com Windows PowerShell 5.1 e nove pacotes simulados. Somente os três alvos esperados foram selecionados. O ensaio preservou uma variante beta, outro aplicativo da Adobe, um publicador diferente, um framework, um recurso e um pacote não removível. Os comandos de consulta e remoção foram simulados. Nenhum aplicativo do computador foi removido.
+
+A tela **Iniciar e promoções** foi renderizada em processo WPF isolado no .NET 8.0.34, sem abrir a janela elevada. Oito renderizações cobriram 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860 unidades lógicas, com a lista completa e com a pesquisa por WhatsApp. Foram exibidas 88 linhas sem filtro e três com filtro, sem avisos de vinculação. A tela usou dados de catálogo, sem carregar uma ISO.
 
 Os testes usaram saídas representativas do DISM, árvores de diretórios temporárias, manifestos de exemplo e arquivos JSON gravados em disco. Uma sessão simulada de imagem permitiu abrir duas mídias com índices de Home, Pro e boot diferentes, comparar versões do Copilot, recuperar a remoção do OneDrive e conferir a solicitação enviada à construção. A recusa de uma alteração de versão preservou as escolhas anteriores. O WinForge também foi testado com um instalador alterado e com arquivos ausentes.
 
@@ -55,8 +72,8 @@ As capturas de [Apps da ISO](docs/aplicativos.png) e [Perfis](docs/perfis.png) m
 
 ## Cobertura do catálogo
 
-- **233 fichas** com IDs em kebab-case, títulos distintos, explicações de efeito, benefício e risco, suporte declarado e ação técnica. Os testes rejeitam textos vazios, repetições, frases genéricas conhecidas e marcadores de omissão. Essas regras detectam problemas de preenchimento. A precisão técnica também exige revisão das fontes e validação no ambiente de destino.
-- **62 seguras, 99 moderadas e 72 avançadas**. A classificação informa o impacto potencial. A Microsoft Store, o componente de IA compartilhado e o WebView2 estão entre as identidades protegidas pelo motor.
+- **260 fichas** com IDs em kebab-case, títulos distintos, explicações de efeito, benefício e risco, suporte declarado e ação técnica. Os testes rejeitam textos vazios, repetições, frases genéricas conhecidas e marcadores de omissão. Essas regras detectam problemas de preenchimento. A precisão técnica também exige revisão das fontes e validação no ambiente de destino.
+- **62 seguras, 126 moderadas e 72 avançadas**. A classificação informa o impacto potencial. A Microsoft Store, o componente de IA compartilhado e o WebView2 estão entre as identidades protegidas pelo motor.
 - **68 referências resolvidas** nos presets. São 12 no Recomendado, 11 no Gamer, 13 no Workstation e 32 no Ultra-Lite. Um mesmo ajuste pode pertencer a vários presets.
 - **Exportação** comparada campo a campo com as definições compiladas. O teste verifica a igualdade do documento JSON inteiro.
 - **Compatibilidade simulada** com as builds 19045, 22631, 26100 e 26200 nas fichas de Recall e WordPad. Os testes cobrem a indicação no inspetor. A interface WPF também foi renderizada fora da tela com dados de exemplo, nas nove páginas, em buscas e em largura reduzida. Veja a [busca de exemplo](docs/recall.png).
@@ -110,4 +127,4 @@ Na montagem final em modo de leitura, o DISM listou 36 aplicativos provisionados
 
 ## O que ainda precisa de homologação
 
-Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 233 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.
+Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 260 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.

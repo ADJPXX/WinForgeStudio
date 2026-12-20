@@ -69,6 +69,106 @@ public static partial class Catalog
         static PackageDefinition App(string id, string title, string what, string why, string risk, Risk level = Risk.Moderate)
             => new("Appx", id, title, what, why, risk, level);
 
+        yield return App("5319275A.WhatsAppDesktop", "WhatsApp",
+            "Cliente de mensagens e chamadas que vincula o computador à conta do WhatsApp. Um ícone fixado no Iniciar pode ser apenas uma oferta de instalação pela Store.",
+            "Evita que novas contas recebam este cliente pela imagem. É útil em computadores compartilhados onde se prefere abrir a versão web sob demanda.",
+            "Chamadas, notificações e compartilhamento pelo aplicativo exigirão instalação posterior. O Windows ainda pode sugerir o atalho ou restaurar o app a partir da conta.");
+        yield return App("AdobeSystemsIncorporated.AdobeCreativeCloudExpress", "Adobe Express",
+            "Aplicativo de criação de cartazes, vídeos e publicações com modelos da Adobe, também chamado Creative Cloud Express. A oferta no Iniciar pode aparecer sem um pacote local.",
+            "Dispensa a implantação do editor em novos perfis e mantém disponíveis as outras ferramentas de criação já escolhidas para a imagem.",
+            "Os usuários precisarão do site ou de outra instalação para abrir seus projetos no Express. Acrobat Reader, Photoshop Express e o instalador de desktop da Creative Cloud têm identidades próprias.");
+        yield return App("7EE7776C.LinkedInforWindows", "LinkedIn",
+            "Aplicativo que dá acesso à rede profissional, a oportunidades de emprego e a mensagens. A versão da Store pode abrir o serviço em uma janela baseada na Web.",
+            "Mantém o acesso pelo navegador sem distribuir este cliente e sua entrada na lista de aplicativos para as novas contas.",
+            "Links e avisos integrados ao aplicativo podem deixar de funcionar. Um atalho promocional do Iniciar ou um site instalado pelo navegador pode permanecer.");
+        yield return App("SpotifyAB.SpotifyMusic", "Spotify",
+            "Cliente da Microsoft Store para ouvir músicas e podcasts. Algumas versões permitem iniciar o reprodutor junto com a sessão do Windows.",
+            "Dispensa a implantação desse cliente em perfis novos e evita sua opção de início automático quando a cópia da Store é a única presente.",
+            "Links do Spotify podem abrir no navegador. Conteúdo baixado para uso offline exige o aplicativo e uma cópia instalada por executável pode continuar disponível.");
+        yield return App("4DF9E0F8.Netflix", "Netflix",
+            "Aplicativo da Store para acessar o catálogo de filmes e séries da Netflix. A experiência de reprodução varia conforme a versão distribuída pela loja.",
+            "Elimina a implantação do reprodutor em novas contas, por exemplo em laboratórios que oferecem somente aplicativos de estudo.",
+            "O acesso à assinatura pelo site continua disponível. Recursos de reprodução e proteção de conteúdo podem variar conforme o navegador escolhido.");
+        yield return App("BytedancePte.Ltd.TikTok", "TikTok",
+            "Acesso ao serviço de vídeos curtos da ByteDance distribuído pela Microsoft Store. O Windows também pode apresentar uma sugestão para baixar o aplicativo.",
+            "Evita distribuir o cliente de entretenimento para cada conta que iniciar uma sessão com a imagem personalizada.",
+            "Os atalhos associados a este pacote deixarão de abrir o cliente. O site e eventuais aplicativos instalados pelo navegador permanecem acessíveis.");
+        yield return App("FACEBOOK.FACEBOOK", "Facebook",
+            "Aplicativo da rede social Facebook que oferece acesso ao feed, às publicações e aos avisos da conta em uma janela própria do Windows.",
+            "Exclui a integração deste pacote em novos perfis e reduz a quantidade de clientes de redes sociais oferecidos aos usuários.",
+            "As notificações próprias do cliente deixam de estar disponíveis. O Messenger e as notificações permitidas em navegadores são administrados separadamente.");
+        yield return App("Facebook.Instagram", "Instagram",
+            "Cliente do Instagram oferecido pela Store para visualizar fotos, vídeos e mensagens. A identidade deste pacote corresponde ao canal estável.",
+            "Dispensa a instalação do cliente em novos perfis que usam o serviço somente pelo navegador ou pelo telefone.",
+            "Os links de publicações podem mudar de aplicativo padrão. Um pacote de testes do Instagram ou um atalho da Web pode continuar na lista de aplicativos.");
+        yield return App("Facebook.InstagramBeta", "Instagram Beta",
+            "Edição de testes do Instagram que já foi distribuída com uma identidade própria, separada do canal estável disponível para o Windows.",
+            "Retira a edição experimental de imagens antigas e permite manter apenas o cliente estável quando ambos estão provisionados.",
+            "A disponibilidade da versão de testes na loja pode ter mudado. Fluxos de trabalho que dependem especificamente dessa edição precisarão de revisão.");
+        yield return App("Disney.37853FC22B2CE", "Disney+",
+            "Aplicativo do serviço Disney+ distribuído pela Store para reprodução de filmes e séries com a assinatura vinculada ao usuário.",
+            "Evita adicionar a biblioteca de entretenimento da Disney à lista de aplicativos de cada novo usuário do computador.",
+            "Para assistir será necessário usar o navegador ou instalar o aplicativo depois. A assinatura permanece ativa e sua cobrança continua independente do Windows.");
+        yield return App("AmazonVideo.PrimeVideo", "Amazon Prime Video",
+            "Cliente do Prime Video para Windows. Permite acessar títulos vinculados à conta Amazon, incluindo compras e aluguéis quando disponíveis.",
+            "Dispensa a distribuição desse reprodutor nas contas em que o consumo de vídeo é feito exclusivamente pelo navegador.",
+            "Alguns recursos do cliente podem faltar no site. Compras e aluguéis continuam vinculados à conta Amazon e seguem seus prazos originais.");
+        yield return App("1424566A.147190DF3DE79", "Pinterest",
+            "Aplicativo para pesquisar referências visuais e organizar imagens em pastas do Pinterest. A identidade técnica do pacote usa um código alfanumérico.",
+            "Permite excluir este acesso da Store sem ter de reconhecer o nome numérico na lista de pacotes da edição.",
+            "A conta e as pastas salvas no serviço permanecem online. Uma extensão de navegador para salvar imagens deve ser gerenciada no próprio navegador.");
+        yield return App("king.com.CandyCrushSaga", "Candy Crush Saga",
+            "Jogo de combinar peças da King que apareceu em imagens de consumo e em ofertas da Store. O pacote corresponde ao título original da série.",
+            "Reduz a lista inicial de jogos em computadores compartilhados sem afetar os serviços de jogos do Windows.",
+            "O jogador precisará reinstalar este título para continuar. O progresso depende da conta vinculada ao jogo e da sincronização realizada anteriormente.");
+        yield return App("king.com.CandyCrushSodaSaga", "Candy Crush Soda Saga",
+            "Variação da série Candy Crush com fases e objetivos próprios. O Windows registra o jogo Soda Saga sob uma identidade distinta da versão original.",
+            "Permite tirar apenas o Soda Saga da implantação e conservar os outros jogos da King que tenham sido selecionados para a mídia.",
+            "Atalhos que apontam para esta edição podem ficar sem destino. Instalar outra variante da franquia não recupera as fases do Soda Saga.");
+        yield return App("king.com.CandyCrushFriends", "Candy Crush Friends Saga",
+            "Jogo da King com personagens e desafios específicos da edição Friends. Pode coexistir com Candy Crush Saga e Soda Saga na mesma instalação.",
+            "Evita provisionar a variante Friends em máquinas que precisam de uma lista de jogos reduzida e previsível.",
+            "Quem precisar dos desafios e personagens do Friends terá de obter o mesmo título na loja e conferir se o progresso foi sincronizado.");
+        yield return App("king.com.FarmHeroesSaga", "Farm Heroes Saga",
+            "Jogo casual da King com fases temáticas de fazenda. Algumas imagens do Windows o oferecem junto com outros títulos da mesma editora.",
+            "Dispensa a instalação desse jogo na criação de contas escolares ou de trabalho e preserva os demais títulos provisionados.",
+            "O acesso às fases depende de uma nova instalação do Farm Heroes Saga. O serviço de sincronização do jogo pode exigir uma conta própria.");
+        yield return App("AdobeSystemsIncorporated.AdobePhotoshopExpress", "Adobe Photoshop Express",
+            "Editor de imagens com ferramentas de retoque e filtros rápidos. Este pacote da Store corresponde ao Photoshop Express, um produto distinto do Adobe Express.",
+            "Permite padronizar o tratamento de imagens em outro editor sem instalar o Photoshop Express para cada novo perfil.",
+            "A opção de editar fotos com este cliente ficará indisponível. Uma instalação do Photoshop de desktop administrada pela Creative Cloud seguirá seu próprio ciclo de atualização.");
+        yield return App("DropboxInc.Dropbox", "Dropbox da Microsoft Store",
+            "Aplicativo da Store para acessar arquivos e pastas do Dropbox. A instalação clássica do sincronizador de desktop pode existir no mesmo computador.",
+            "Evita incluir este cliente nas contas que usam outro provedor de arquivos ou uma edição do Dropbox administrada pela organização.",
+            "O acesso a arquivos disponíveis somente na nuvem exigirá o site ou outro cliente configurado. Confirme o método de sincronização antes de mudar de aplicativo.");
+        yield return App("DropboxInc.DropboxOEM", "Dropbox oferecido pelo fabricante",
+            "Pacote fornecido em computadores de alguns fabricantes para apresentar o Dropbox ou oferecer a configuração do serviço durante o primeiro uso.",
+            "Evita distribuir a oferta do fabricante para novos usuários e permite instalar separadamente a versão adotada pela empresa.",
+            "O usuário pode perder o caminho para ativar uma promoção vinculada ao equipamento. Instaladores de desktop fornecidos pelo fabricante podem continuar presentes.");
+        yield return App("AdobeSystemsIncorporated.AdobeLightroom", "Adobe Lightroom da Microsoft Store",
+            "Versão do Lightroom distribuída pela Microsoft Store para editar e organizar fotografias com os serviços da conta Adobe.",
+            "Evita distribuir o editor fotográfico às novas contas em estações que já usam outra ferramenta de tratamento de imagens.",
+            "Os usuários precisarão de um cliente compatível para retomar as edições. Confirme a sincronização das fotos e a disponibilidade dos originais antes de migrar.");
+        yield return App("Microsoft.Whiteboard", "Microsoft Whiteboard",
+            "Quadro branco colaborativo da Microsoft para escrever, desenhar e reunir anotações em grupo. Pode ser usado em conjunto com reuniões do Teams.",
+            "Permite dispensar o aplicativo dedicado em ambientes onde as equipes já usam a versão web ou outra ferramenta de colaboração.",
+            "A abertura de links para quadros no aplicativo local dependerá de reinstalação. Confira o acesso à versão web e as regras da organização antes de remover.");
+        yield return App("MicrosoftCorporationII.MicrosoftFamily", "Microsoft Family Safety",
+            "Interface do grupo familiar da Microsoft para consultar atividades, combinar limites de uso e gerenciar contas da família em computadores compatíveis.",
+            "Dispensa a interface familiar em estações de trabalho institucionais cujas restrições são administradas pela organização.",
+            "Os responsáveis podem perder o acesso direto aos controles pelo aplicativo. As restrições configuradas na conta da família podem continuar valendo.");
+        yield return App("Microsoft.MicrosoftJournal", "Microsoft Journal",
+            "Caderno digital desenhado para escrita à mão com caneta, organização de páginas e anotações em dispositivos com suporte a tinta digital.",
+            "Dispensa a instalação do caderno em computadores sem uso de caneta e preserva o mecanismo de escrita utilizado por outros aplicativos.",
+            "Cadernos existentes podem exigir o Journal para edição. Confira como os usuários vão abrir seus arquivos antes de preparar a nova instalação.");
+        yield return App("Microsoft.Print3D", "Microsoft Print 3D",
+            "Aplicativo legado para preparar modelos tridimensionais e encaminhá-los a impressoras 3D compatíveis com as interfaces do Windows.",
+            "Evita incluir o utilitário em estações sem impressora 3D ou que usam exclusivamente o programa do fabricante do equipamento.",
+            "O preparo de modelos pelo Print 3D ficará indisponível. Em versões recentes do Windows pode ser difícil obter o aplicativo novamente na loja.");
+        yield return App("Microsoft.4297127D64EC6", "Minecraft Launcher",
+            "Iniciador do Minecraft distribuído pela Microsoft Store para acessar edições do jogo vinculadas à conta do jogador e gerenciar sua execução.",
+            "Dispensa o ponto de entrada para o Minecraft em novas contas sem remover os serviços compartilhados de jogos da Microsoft.",
+            "O jogador pode precisar reinstalar o iniciador para acessar os jogos. Cada edição do Minecraft pode ter seu próprio pacote e mundos salvos separadamente.");
         yield return App("Microsoft.OneDriveSync", "Integração do OneDrive",
             "Pacote associado ao cliente que sincroniza pastas locais com o OneDrive. O instalador de desktop e o comando executado na entrada do usuário têm outro ciclo de implantação.",
             "Retira esse pacote dos novos perfis em estações que usam outro provedor de arquivos. Para remover também os instaladores de sistema e bloquear a sincronização, consulte o ajuste do OneDrive.",

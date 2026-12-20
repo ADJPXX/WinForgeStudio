@@ -554,13 +554,140 @@
     ]
   },
   {
+    "Id": "priv-reduce-promoted-apps",
+    "Title": "Reduzir instalações de apps sugeridos",
+    "Category": "Privacidade e telemetria",
+    "Subcategory": "Iniciar e promoções",
+    "WhatItDoes": "Ajusta o Gerenciador de Entrega de Conteúdo do perfil padrão para recusar instalações silenciosas e ofertas de aplicativos da Microsoft ou do fabricante em novas contas.",
+    "Benefits": "Reduz downloads automáticos e a presença de programas promocionais após a configuração inicial, mantendo o uso manual da Microsoft Store.",
+    "RisksAndDependencies": "São preferências que variam por versão. O Windows pode ignorá-las e utilitários oferecidos pelo fabricante podem faltar. A restauração de um backup, o menu Iniciar e os pacotes já provisionados têm controles próprios.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Registry",
+      "Registry": [
+        {
+          "Hive": "NTUSER",
+          "Subkey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "SilentInstalledAppsEnabled",
+          "Type": "DWORD",
+          "WhenEnabled": {
+            "Operation": "SetValue",
+            "Data": 0
+          },
+          "WhenDisabled": {
+            "Operation": "DeleteValue"
+          }
+        },
+        {
+          "Hive": "NTUSER",
+          "Subkey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "PreInstalledAppsEnabled",
+          "Type": "DWORD",
+          "WhenEnabled": {
+            "Operation": "SetValue",
+            "Data": 0
+          },
+          "WhenDisabled": {
+            "Operation": "DeleteValue"
+          }
+        },
+        {
+          "Hive": "NTUSER",
+          "Subkey": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "OemPreInstalledAppsEnabled",
+          "Type": "DWORD",
+          "WhenEnabled": {
+            "Operation": "SetValue",
+            "Data": 0
+          },
+          "WhenDisabled": {
+            "Operation": "DeleteValue"
+          }
+        }
+      ]
+    },
+    "SearchKeywords": [
+      "apps sugeridos",
+      "instalação silenciosa",
+      "promoções",
+      "bloatware",
+      "silent install",
+      "content delivery",
+      "whatsapp",
+      "adobe express",
+      "linkedin"
+    ]
+  },
+  {
+    "Id": "ui-minimal-start-pins",
+    "Title": "Iniciar só com Configurações e Explorador",
+    "Category": "Privacidade e telemetria",
+    "Subcategory": "Iniciar e promoções",
+    "WhatItDoes": "Substitui a lista inicial de atalhos fixados no Windows 11 por Configurações e Explorador de Arquivos. A política é aplicada uma vez e permite personalizar a lista depois.",
+    "Benefits": "Evita atalhos promocionais como WhatsApp, Adobe Express e LinkedIn, inclusive quando o aplicativo ainda não foi baixado.",
+    "RisksAndDependencies": "Substitui todos os fixados iniciais e mantém os aplicativos instalados. Requer Windows 11 Pro, Enterprise ou Education 24H2 com KB5062660 ou posterior. A edição Home, versões antigas e políticas corporativas podem ignorar a lista.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win11_24H2_Plus"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Registry",
+      "Registry": [
+        {
+          "Hive": "SOFTWARE",
+          "Subkey": "Policies\\Microsoft\\Windows\\Explorer",
+          "ValueName": "ConfigureStartPins",
+          "Type": "DWORD",
+          "WhenEnabled": {
+            "Operation": "SetValue",
+            "Data": 1
+          },
+          "WhenDisabled": {
+            "Operation": "DeleteValue"
+          }
+        },
+        {
+          "Hive": "SOFTWARE",
+          "Subkey": "Policies\\Microsoft\\Windows\\Explorer",
+          "ValueName": "ConfigureStartPinsJSON",
+          "Type": "ExpandString",
+          "WhenEnabled": {
+            "Operation": "SetValue",
+            "Data": "%SystemRoot%\\WinForge\\LayoutModification.json"
+          },
+          "WhenDisabled": {
+            "Operation": "DeleteValue"
+          }
+        }
+      ],
+      "WriteFiles": {
+        "%SystemRoot%\\WinForge\\LayoutModification.json": "{\r\n  \"applyOnce\": true,\r\n  \"pinnedList\": [\r\n    { \"packagedAppId\": \"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel\" },\r\n    { \"desktopAppLink\": \"%APPDATA%\\\\Microsoft\\\\Windows\\\\Start Menu\\\\Programs\\\\File Explorer.lnk\" }\r\n  ]\r\n}"
+      }
+    },
+    "SearchKeywords": [
+      "menu iniciar",
+      "fixados",
+      "atalhos",
+      "propaganda",
+      "start menu",
+      "pinned apps",
+      "whatsapp",
+      "adobe express",
+      "linkedin"
+    ]
+  },
+  {
     "Id": "priv-disable-consumer-experiences",
     "Title": "Desativar experiências de consumidor",
     "Category": "Privacidade e telemetria",
     "Subcategory": "Personalização e anúncios",
     "WhatItDoes": "Pede ao Windows para omitir sugestões e promoções de aplicativos de consumo em estações gerenciadas.",
     "Benefits": "Reduz a oferta de atalhos e downloads promocionais após a criação de contas.",
-    "RisksAndDependencies": "A política é voltada a edições Enterprise e Education. Os pacotes que já fazem parte da imagem precisam ser removidos separadamente.",
+    "RisksAndDependencies": "A política requer uma edição compatível, como Enterprise ou Education. Home e Pro podem ignorá-la. Remova separadamente os pacotes provisionados e confira os atalhos do menu Iniciar.",
     "RiskLevel": "Moderado",
     "SupportedOS": [
       "Win10",
@@ -579,8 +706,7 @@
             "Data": 1
           },
           "WhenDisabled": {
-            "Operation": "SetValue",
-            "Data": 0
+            "Operation": "DeleteValue"
           }
         }
       ]
@@ -4791,6 +4917,702 @@
       "xbox accessories",
       "controller",
       "gamepad"
+    ]
+  },
+  {
+    "Id": "appx-whatsapp",
+    "Title": "WhatsApp",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Mensagens e chamadas",
+    "WhatItDoes": "Cliente de mensagens e chamadas que vincula o computador à conta do WhatsApp. Um ícone fixado no Iniciar pode ser apenas uma oferta de instalação pela Store.",
+    "Benefits": "Evita que novas contas recebam este cliente pela imagem. É útil em computadores compartilhados onde se prefere abrir a versão web sob demanda.",
+    "RisksAndDependencies": "Chamadas, notificações e compartilhamento pelo aplicativo exigirão instalação posterior. O Windows ainda pode sugerir o atalho ou restaurar o app a partir da conta.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "5319275A.WhatsAppDesktop_*",
+      "DismIdentity": "5319275A.WhatsAppDesktop_*"
+    },
+    "SearchKeywords": [
+      "whatsapp",
+      "whats app",
+      "mensagens",
+      "chamadas",
+      "meta",
+      "chat",
+      "messaging",
+      "desktop"
+    ]
+  },
+  {
+    "Id": "appx-adobe-express",
+    "Title": "Adobe Express",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Criação e edição",
+    "WhatItDoes": "Aplicativo de criação de cartazes, vídeos e publicações com modelos da Adobe, também chamado Creative Cloud Express. A oferta no Iniciar pode aparecer sem um pacote local.",
+    "Benefits": "Dispensa a implantação do editor em novos perfis e mantém disponíveis as outras ferramentas de criação já escolhidas para a imagem.",
+    "RisksAndDependencies": "Os usuários precisarão do site ou de outra instalação para abrir seus projetos no Express. Acrobat Reader, Photoshop Express e o instalador de desktop da Creative Cloud têm identidades próprias.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "AdobeSystemsIncorporated.AdobeCreativeCloudExpress_*",
+      "DismIdentity": "AdobeSystemsIncorporated.AdobeCreativeCloudExpress_*"
+    },
+    "SearchKeywords": [
+      "adobe express",
+      "creative cloud express",
+      "cartazes",
+      "modelos",
+      "design",
+      "templates",
+      "graphics"
+    ]
+  },
+  {
+    "Id": "appx-linkedin",
+    "Title": "LinkedIn",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Redes sociais",
+    "WhatItDoes": "Aplicativo que dá acesso à rede profissional, a oportunidades de emprego e a mensagens. A versão da Store pode abrir o serviço em uma janela baseada na Web.",
+    "Benefits": "Mantém o acesso pelo navegador sem distribuir este cliente e sua entrada na lista de aplicativos para as novas contas.",
+    "RisksAndDependencies": "Links e avisos integrados ao aplicativo podem deixar de funcionar. Um atalho promocional do Iniciar ou um site instalado pelo navegador pode permanecer.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "7EE7776C.LinkedInforWindows_*",
+      "DismIdentity": "7EE7776C.LinkedInforWindows_*"
+    },
+    "SearchKeywords": [
+      "linkedin",
+      "rede profissional",
+      "vagas",
+      "currículo",
+      "jobs",
+      "networking",
+      "social"
+    ]
+  },
+  {
+    "Id": "appx-spotify",
+    "Title": "Spotify",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Música e podcasts",
+    "WhatItDoes": "Cliente da Microsoft Store para ouvir músicas e podcasts. Algumas versões permitem iniciar o reprodutor junto com a sessão do Windows.",
+    "Benefits": "Dispensa a implantação desse cliente em perfis novos e evita sua opção de início automático quando a cópia da Store é a única presente.",
+    "RisksAndDependencies": "Links do Spotify podem abrir no navegador. Conteúdo baixado para uso offline exige o aplicativo e uma cópia instalada por executável pode continuar disponível.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "SpotifyAB.SpotifyMusic_*",
+      "DismIdentity": "SpotifyAB.SpotifyMusic_*"
+    },
+    "SearchKeywords": [
+      "spotify",
+      "música",
+      "podcasts",
+      "streaming",
+      "music",
+      "playlists",
+      "player"
+    ]
+  },
+  {
+    "Id": "appx-netflix",
+    "Title": "Netflix",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Filmes e séries",
+    "WhatItDoes": "Aplicativo da Store para acessar o catálogo de filmes e séries da Netflix. A experiência de reprodução varia conforme a versão distribuída pela loja.",
+    "Benefits": "Elimina a implantação do reprodutor em novas contas, por exemplo em laboratórios que oferecem somente aplicativos de estudo.",
+    "RisksAndDependencies": "O acesso à assinatura pelo site continua disponível. Recursos de reprodução e proteção de conteúdo podem variar conforme o navegador escolhido.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "4DF9E0F8.Netflix_*",
+      "DismIdentity": "4DF9E0F8.Netflix_*"
+    },
+    "SearchKeywords": [
+      "netflix",
+      "filmes",
+      "séries",
+      "streaming",
+      "video",
+      "tv shows",
+      "movies"
+    ]
+  },
+  {
+    "Id": "appx-tiktok",
+    "Title": "TikTok",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Redes sociais",
+    "WhatItDoes": "Acesso ao serviço de vídeos curtos da ByteDance distribuído pela Microsoft Store. O Windows também pode apresentar uma sugestão para baixar o aplicativo.",
+    "Benefits": "Evita distribuir o cliente de entretenimento para cada conta que iniciar uma sessão com a imagem personalizada.",
+    "RisksAndDependencies": "Os atalhos associados a este pacote deixarão de abrir o cliente. O site e eventuais aplicativos instalados pelo navegador permanecem acessíveis.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "BytedancePte.Ltd.TikTok_*",
+      "DismIdentity": "BytedancePte.Ltd.TikTok_*"
+    },
+    "SearchKeywords": [
+      "tiktok",
+      "vídeos curtos",
+      "bytedance",
+      "vídeo",
+      "social media",
+      "short videos"
+    ]
+  },
+  {
+    "Id": "appx-facebook",
+    "Title": "Facebook",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Redes sociais",
+    "WhatItDoes": "Aplicativo da rede social Facebook que oferece acesso ao feed, às publicações e aos avisos da conta em uma janela própria do Windows.",
+    "Benefits": "Exclui a integração deste pacote em novos perfis e reduz a quantidade de clientes de redes sociais oferecidos aos usuários.",
+    "RisksAndDependencies": "As notificações próprias do cliente deixam de estar disponíveis. O Messenger e as notificações permitidas em navegadores são administrados separadamente.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "FACEBOOK.FACEBOOK_*",
+      "DismIdentity": "FACEBOOK.FACEBOOK_*"
+    },
+    "SearchKeywords": [
+      "facebook",
+      "meta",
+      "rede social",
+      "publicações",
+      "feed",
+      "social network"
+    ]
+  },
+  {
+    "Id": "appx-instagram",
+    "Title": "Instagram",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Redes sociais",
+    "WhatItDoes": "Cliente do Instagram oferecido pela Store para visualizar fotos, vídeos e mensagens. A identidade deste pacote corresponde ao canal estável.",
+    "Benefits": "Dispensa a instalação do cliente em novos perfis que usam o serviço somente pelo navegador ou pelo telefone.",
+    "RisksAndDependencies": "Os links de publicações podem mudar de aplicativo padrão. Um pacote de testes do Instagram ou um atalho da Web pode continuar na lista de aplicativos.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Facebook.Instagram_*",
+      "DismIdentity": "Facebook.Instagram_*"
+    },
+    "SearchKeywords": [
+      "instagram",
+      "meta",
+      "fotografias",
+      "vídeos",
+      "reels",
+      "stories",
+      "social network"
+    ]
+  },
+  {
+    "Id": "appx-instagram-beta",
+    "Title": "Instagram Beta",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Redes sociais",
+    "WhatItDoes": "Edição de testes do Instagram que já foi distribuída com uma identidade própria, separada do canal estável disponível para o Windows.",
+    "Benefits": "Retira a edição experimental de imagens antigas e permite manter apenas o cliente estável quando ambos estão provisionados.",
+    "RisksAndDependencies": "A disponibilidade da versão de testes na loja pode ter mudado. Fluxos de trabalho que dependem especificamente dessa edição precisarão de revisão.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Facebook.InstagramBeta_*",
+      "DismIdentity": "Facebook.InstagramBeta_*"
+    },
+    "SearchKeywords": [
+      "instagram beta",
+      "meta",
+      "versão de testes",
+      "prévia",
+      "preview",
+      "social network"
+    ]
+  },
+  {
+    "Id": "appx-disney-plus",
+    "Title": "Disney+",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Filmes e séries",
+    "WhatItDoes": "Aplicativo do serviço Disney+ distribuído pela Store para reprodução de filmes e séries com a assinatura vinculada ao usuário.",
+    "Benefits": "Evita adicionar a biblioteca de entretenimento da Disney à lista de aplicativos de cada novo usuário do computador.",
+    "RisksAndDependencies": "Para assistir será necessário usar o navegador ou instalar o aplicativo depois. A assinatura permanece ativa e sua cobrança continua independente do Windows.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Disney.37853FC22B2CE_*",
+      "DismIdentity": "Disney.37853FC22B2CE_*"
+    },
+    "SearchKeywords": [
+      "disney plus",
+      "disney+",
+      "filmes",
+      "séries",
+      "streaming",
+      "movies",
+      "video"
+    ]
+  },
+  {
+    "Id": "appx-prime-video",
+    "Title": "Amazon Prime Video",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Filmes e séries",
+    "WhatItDoes": "Cliente do Prime Video para Windows. Permite acessar títulos vinculados à conta Amazon, incluindo compras e aluguéis quando disponíveis.",
+    "Benefits": "Dispensa a distribuição desse reprodutor nas contas em que o consumo de vídeo é feito exclusivamente pelo navegador.",
+    "RisksAndDependencies": "Alguns recursos do cliente podem faltar no site. Compras e aluguéis continuam vinculados à conta Amazon e seguem seus prazos originais.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "AmazonVideo.PrimeVideo_*",
+      "DismIdentity": "AmazonVideo.PrimeVideo_*"
+    },
+    "SearchKeywords": [
+      "prime video",
+      "amazon",
+      "vídeo",
+      "filmes",
+      "séries",
+      "streaming",
+      "movies"
+    ]
+  },
+  {
+    "Id": "appx-pinterest",
+    "Title": "Pinterest",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Redes sociais",
+    "WhatItDoes": "Aplicativo para pesquisar referências visuais e organizar imagens em pastas do Pinterest. A identidade técnica do pacote usa um código alfanumérico.",
+    "Benefits": "Permite excluir este acesso da Store sem ter de reconhecer o nome numérico na lista de pacotes da edição.",
+    "RisksAndDependencies": "A conta e as pastas salvas no serviço permanecem online. Uma extensão de navegador para salvar imagens deve ser gerenciada no próprio navegador.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "1424566A.147190DF3DE79_*",
+      "DismIdentity": "1424566A.147190DF3DE79_*"
+    },
+    "SearchKeywords": [
+      "pinterest",
+      "pins",
+      "referências",
+      "painéis",
+      "imagens",
+      "boards",
+      "ideas"
+    ]
+  },
+  {
+    "Id": "appx-candy-crush-saga",
+    "Title": "Candy Crush Saga",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Jogos casuais",
+    "WhatItDoes": "Jogo de combinar peças da King que apareceu em imagens de consumo e em ofertas da Store. O pacote corresponde ao título original da série.",
+    "Benefits": "Reduz a lista inicial de jogos em computadores compartilhados sem afetar os serviços de jogos do Windows.",
+    "RisksAndDependencies": "O jogador precisará reinstalar este título para continuar. O progresso depende da conta vinculada ao jogo e da sincronização realizada anteriormente.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "king.com.CandyCrushSaga_*",
+      "DismIdentity": "king.com.CandyCrushSaga_*"
+    },
+    "SearchKeywords": [
+      "candy crush",
+      "king",
+      "jogos",
+      "doces",
+      "quebra-cabeça",
+      "puzzle",
+      "games"
+    ]
+  },
+  {
+    "Id": "appx-candy-crush-soda",
+    "Title": "Candy Crush Soda Saga",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Jogos casuais",
+    "WhatItDoes": "Variação da série Candy Crush com fases e objetivos próprios. O Windows registra o jogo Soda Saga sob uma identidade distinta da versão original.",
+    "Benefits": "Permite tirar apenas o Soda Saga da implantação e conservar os outros jogos da King que tenham sido selecionados para a mídia.",
+    "RisksAndDependencies": "Atalhos que apontam para esta edição podem ficar sem destino. Instalar outra variante da franquia não recupera as fases do Soda Saga.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "king.com.CandyCrushSodaSaga_*",
+      "DismIdentity": "king.com.CandyCrushSodaSaga_*"
+    },
+    "SearchKeywords": [
+      "candy crush soda",
+      "king",
+      "doces",
+      "fases",
+      "jogos",
+      "games",
+      "puzzle"
+    ]
+  },
+  {
+    "Id": "appx-candy-crush-friends",
+    "Title": "Candy Crush Friends Saga",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Jogos casuais",
+    "WhatItDoes": "Jogo da King com personagens e desafios específicos da edição Friends. Pode coexistir com Candy Crush Saga e Soda Saga na mesma instalação.",
+    "Benefits": "Evita provisionar a variante Friends em máquinas que precisam de uma lista de jogos reduzida e previsível.",
+    "RisksAndDependencies": "Quem precisar dos desafios e personagens do Friends terá de obter o mesmo título na loja e conferir se o progresso foi sincronizado.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "king.com.CandyCrushFriends_*",
+      "DismIdentity": "king.com.CandyCrushFriends_*"
+    },
+    "SearchKeywords": [
+      "candy crush friends",
+      "king",
+      "personagens",
+      "doces",
+      "jogos",
+      "games",
+      "puzzle"
+    ]
+  },
+  {
+    "Id": "appx-farm-heroes-saga",
+    "Title": "Farm Heroes Saga",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Jogos casuais",
+    "WhatItDoes": "Jogo casual da King com fases temáticas de fazenda. Algumas imagens do Windows o oferecem junto com outros títulos da mesma editora.",
+    "Benefits": "Dispensa a instalação desse jogo na criação de contas escolares ou de trabalho e preserva os demais títulos provisionados.",
+    "RisksAndDependencies": "O acesso às fases depende de uma nova instalação do Farm Heroes Saga. O serviço de sincronização do jogo pode exigir uma conta própria.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "king.com.FarmHeroesSaga_*",
+      "DismIdentity": "king.com.FarmHeroesSaga_*"
+    },
+    "SearchKeywords": [
+      "farm heroes",
+      "king",
+      "fazenda",
+      "jogos",
+      "quebra-cabeça",
+      "puzzle",
+      "games"
+    ]
+  },
+  {
+    "Id": "appx-photoshop-express",
+    "Title": "Adobe Photoshop Express",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Criação e edição",
+    "WhatItDoes": "Editor de imagens com ferramentas de retoque e filtros rápidos. Este pacote da Store corresponde ao Photoshop Express, um produto distinto do Adobe Express.",
+    "Benefits": "Permite padronizar o tratamento de imagens em outro editor sem instalar o Photoshop Express para cada novo perfil.",
+    "RisksAndDependencies": "A opção de editar fotos com este cliente ficará indisponível. Uma instalação do Photoshop de desktop administrada pela Creative Cloud seguirá seu próprio ciclo de atualização.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "AdobeSystemsIncorporated.AdobePhotoshopExpress_*",
+      "DismIdentity": "AdobeSystemsIncorporated.AdobePhotoshopExpress_*"
+    },
+    "SearchKeywords": [
+      "photoshop express",
+      "adobe",
+      "fotografia",
+      "filtros",
+      "edição",
+      "photo editor",
+      "retouch"
+    ]
+  },
+  {
+    "Id": "appx-dropbox",
+    "Title": "Dropbox da Microsoft Store",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Armazenamento e sincronização",
+    "WhatItDoes": "Aplicativo da Store para acessar arquivos e pastas do Dropbox. A instalação clássica do sincronizador de desktop pode existir no mesmo computador.",
+    "Benefits": "Evita incluir este cliente nas contas que usam outro provedor de arquivos ou uma edição do Dropbox administrada pela organização.",
+    "RisksAndDependencies": "O acesso a arquivos disponíveis somente na nuvem exigirá o site ou outro cliente configurado. Confirme o método de sincronização antes de mudar de aplicativo.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "DropboxInc.Dropbox_*",
+      "DismIdentity": "DropboxInc.Dropbox_*"
+    },
+    "SearchKeywords": [
+      "dropbox",
+      "nuvem",
+      "arquivos",
+      "compartilhamento",
+      "cloud storage",
+      "sync",
+      "store"
+    ]
+  },
+  {
+    "Id": "appx-dropbox-oem",
+    "Title": "Dropbox oferecido pelo fabricante",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Armazenamento e sincronização",
+    "WhatItDoes": "Pacote fornecido em computadores de alguns fabricantes para apresentar o Dropbox ou oferecer a configuração do serviço durante o primeiro uso.",
+    "Benefits": "Evita distribuir a oferta do fabricante para novos usuários e permite instalar separadamente a versão adotada pela empresa.",
+    "RisksAndDependencies": "O usuário pode perder o caminho para ativar uma promoção vinculada ao equipamento. Instaladores de desktop fornecidos pelo fabricante podem continuar presentes.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "DropboxInc.DropboxOEM_*",
+      "DismIdentity": "DropboxInc.DropboxOEM_*"
+    },
+    "SearchKeywords": [
+      "dropbox oem",
+      "fabricante",
+      "oferta",
+      "nuvem",
+      "promoção",
+      "cloud",
+      "preinstalled"
+    ]
+  },
+  {
+    "Id": "appx-adobe-lightroom",
+    "Title": "Adobe Lightroom da Microsoft Store",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Criação e edição",
+    "WhatItDoes": "Versão do Lightroom distribuída pela Microsoft Store para editar e organizar fotografias com os serviços da conta Adobe.",
+    "Benefits": "Evita distribuir o editor fotográfico às novas contas em estações que já usam outra ferramenta de tratamento de imagens.",
+    "RisksAndDependencies": "Os usuários precisarão de um cliente compatível para retomar as edições. Confirme a sincronização das fotos e a disponibilidade dos originais antes de migrar.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "AdobeSystemsIncorporated.AdobeLightroom_*",
+      "DismIdentity": "AdobeSystemsIncorporated.AdobeLightroom_*"
+    },
+    "SearchKeywords": [
+      "lightroom",
+      "adobe",
+      "fotografia",
+      "catálogo",
+      "edição de imagens",
+      "photo library",
+      "raw"
+    ]
+  },
+  {
+    "Id": "appx-whiteboard",
+    "Title": "Microsoft Whiteboard",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Produtividade e colaboração",
+    "WhatItDoes": "Quadro branco colaborativo da Microsoft para escrever, desenhar e reunir anotações em grupo. Pode ser usado em conjunto com reuniões do Teams.",
+    "Benefits": "Permite dispensar o aplicativo dedicado em ambientes onde as equipes já usam a versão web ou outra ferramenta de colaboração.",
+    "RisksAndDependencies": "A abertura de links para quadros no aplicativo local dependerá de reinstalação. Confira o acesso à versão web e as regras da organização antes de remover.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Microsoft.Whiteboard_*",
+      "DismIdentity": "Microsoft.Whiteboard_*"
+    },
+    "SearchKeywords": [
+      "whiteboard",
+      "lousa",
+      "quadro branco",
+      "colaboração",
+      "desenho",
+      "brainstorming",
+      "ink"
+    ]
+  },
+  {
+    "Id": "appx-microsoft-family",
+    "Title": "Microsoft Family Safety",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Família e contas",
+    "WhatItDoes": "Interface do grupo familiar da Microsoft para consultar atividades, combinar limites de uso e gerenciar contas da família em computadores compatíveis.",
+    "Benefits": "Dispensa a interface familiar em estações de trabalho institucionais cujas restrições são administradas pela organização.",
+    "RisksAndDependencies": "Os responsáveis podem perder o acesso direto aos controles pelo aplicativo. As restrições configuradas na conta da família podem continuar valendo.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "MicrosoftCorporationII.MicrosoftFamily_*",
+      "DismIdentity": "MicrosoftCorporationII.MicrosoftFamily_*"
+    },
+    "SearchKeywords": [
+      "family safety",
+      "família",
+      "controle parental",
+      "tempo de tela",
+      "parental controls",
+      "screen time"
+    ]
+  },
+  {
+    "Id": "appx-journal",
+    "Title": "Microsoft Journal",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Produtividade e colaboração",
+    "WhatItDoes": "Caderno digital desenhado para escrita à mão com caneta, organização de páginas e anotações em dispositivos com suporte a tinta digital.",
+    "Benefits": "Dispensa a instalação do caderno em computadores sem uso de caneta e preserva o mecanismo de escrita utilizado por outros aplicativos.",
+    "RisksAndDependencies": "Cadernos existentes podem exigir o Journal para edição. Confira como os usuários vão abrir seus arquivos antes de preparar a nova instalação.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Microsoft.MicrosoftJournal_*",
+      "DismIdentity": "Microsoft.MicrosoftJournal_*"
+    },
+    "SearchKeywords": [
+      "journal",
+      "caderno",
+      "caneta",
+      "manuscrito",
+      "anotações",
+      "handwriting",
+      "digital ink"
+    ]
+  },
+  {
+    "Id": "appx-print-3d",
+    "Title": "Microsoft Print 3D",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Criação e edição",
+    "WhatItDoes": "Aplicativo legado para preparar modelos tridimensionais e encaminhá-los a impressoras 3D compatíveis com as interfaces do Windows.",
+    "Benefits": "Evita incluir o utilitário em estações sem impressora 3D ou que usam exclusivamente o programa do fabricante do equipamento.",
+    "RisksAndDependencies": "O preparo de modelos pelo Print 3D ficará indisponível. Em versões recentes do Windows pode ser difícil obter o aplicativo novamente na loja.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Microsoft.Print3D_*",
+      "DismIdentity": "Microsoft.Print3D_*"
+    },
+    "SearchKeywords": [
+      "print 3d",
+      "impressão 3d",
+      "modelos",
+      "impressora 3d",
+      "3d printing",
+      "manufacturing"
+    ]
+  },
+  {
+    "Id": "appx-minecraft-launcher",
+    "Title": "Minecraft Launcher",
+    "Category": "Aplicativos provisionados",
+    "Subcategory": "Jogos e Xbox",
+    "WhatItDoes": "Iniciador do Minecraft distribuído pela Microsoft Store para acessar edições do jogo vinculadas à conta do jogador e gerenciar sua execução.",
+    "Benefits": "Dispensa o ponto de entrada para o Minecraft em novas contas sem remover os serviços compartilhados de jogos da Microsoft.",
+    "RisksAndDependencies": "O jogador pode precisar reinstalar o iniciador para acessar os jogos. Cada edição do Minecraft pode ter seu próprio pacote e mundos salvos separadamente.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Appx",
+      "AppxProvisionedPackage": "Microsoft.4297127D64EC6_*",
+      "DismIdentity": "Microsoft.4297127D64EC6_*"
+    },
+    "SearchKeywords": [
+      "minecraft",
+      "launcher",
+      "mojang",
+      "jogos",
+      "iniciador",
+      "games",
+      "xbox"
     ]
   },
   {

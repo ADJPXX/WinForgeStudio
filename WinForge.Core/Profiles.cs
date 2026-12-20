@@ -15,6 +15,9 @@ public sealed partial class StudioProfile
     public ProfileImage? Image { get; init; }
     public Dictionary<string, int> Tweaks { get; init; } = new();
     public List<ComponentChange> Components { get; init; } = [];
+    // IDs do catálogo, nunca nomes de arquivos, argumentos ou comandos recebidos do perfil.
+    public List<string> FirstSignInApps { get; init; } = [];
+    public List<string> FirstSignInFamilies { get; init; } = [];
     public SetupOptions Setup { get; init; } = new();
     public List<AppReference> Apps { get; init; } = [];
     public List<DriverFolder> Drivers { get; init; } = [];
@@ -88,6 +91,8 @@ public sealed partial class StudioProfile
             Updates.Any(u => !LocalPath(u) || Path.GetExtension(u).ToLowerInvariant() is not (".msu" or ".cab")))
             throw new InvalidDataException("Perfil inválido ou versão desconhecida.");
         Image?.Validate();
+        _ = AppExclusions.Resolve(FirstSignInApps);
+        AppExclusions.ValidateFamilies(FirstSignInFamilies);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         return Tweaks.Select(item =>
         {

@@ -86,10 +86,25 @@ public static partial class Catalog
             "Outras fontes de recomendações continuam ativas. O menu redesenhado do Windows 11 pode ignorar a preferência.",
             Safe, User(CurrentVersion + "ContentDeliveryManager", "SystemPaneSuggestionsEnabled", 0));
 
+        yield return Tweak("promoted-apps", area, "Reduzir instalações de apps sugeridos",
+            "Ajusta o Gerenciador de Entrega de Conteúdo do perfil padrão para recusar instalações silenciosas e ofertas de aplicativos da Microsoft ou do fabricante em novas contas.",
+            "Reduz downloads automáticos e a presença de programas promocionais após a configuração inicial, mantendo o uso manual da Microsoft Store.",
+            "São preferências que variam por versão. O Windows pode ignorá-las e utilitários oferecidos pelo fabricante podem faltar. A restauração de um backup, o menu Iniciar e os pacotes já provisionados têm controles próprios.",
+            Moderate, User(CurrentVersion + "ContentDeliveryManager", "SilentInstalledAppsEnabled", 0),
+            User(CurrentVersion + "ContentDeliveryManager", "PreInstalledAppsEnabled", 0),
+            User(CurrentVersion + "ContentDeliveryManager", "OemPreInstalledAppsEnabled", 0));
+
+        yield return Tweak("minimal-pins", area, "Iniciar só com Configurações e Explorador",
+            "Substitui a lista inicial de atalhos fixados no Windows 11 por Configurações e Explorador de Arquivos. A política é aplicada uma vez e permite personalizar a lista depois.",
+            "Evita atalhos promocionais como WhatsApp, Adobe Express e LinkedIn, inclusive quando o aplicativo ainda não foi baixado.",
+            "Substitui todos os fixados iniciais e mantém os aplicativos instalados. Requer Windows 11 Pro, Enterprise ou Education 24H2 com KB5062660 ou posterior. A edição Home, versões antigas e políticas corporativas podem ignorar a lista.",
+            Moderate, Policy("Explorer", "ConfigureStartPins", 1),
+            new Edit(Hive.Software, WinPolicy + "Explorer", "ConfigureStartPinsJSON", StartLayoutPath, RegistryType.ExpandString));
+
         yield return Tweak("consumer", area, "Desativar experiências de consumidor",
             "Pede ao Windows para omitir sugestões e promoções de aplicativos de consumo em estações gerenciadas.",
             "Reduz a oferta de atalhos e downloads promocionais após a criação de contas.",
-            "A política é voltada a edições Enterprise e Education. Os pacotes que já fazem parte da imagem precisam ser removidos separadamente.",
+            "A política requer uma edição compatível, como Enterprise ou Education. Home e Pro podem ignorá-la. Remova separadamente os pacotes provisionados e confira os atalhos do menu Iniciar.",
             Moderate, Policy("CloudContent", "DisableWindowsConsumerFeatures", 1));
 
         yield return Tweak("spotlight", area, "Desligar os Destaques do Windows",

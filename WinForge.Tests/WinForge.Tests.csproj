@@ -11,5 +11,6 @@
     <ProjectReference Include="..\WinForge.UI\WinForge.UI.csproj" />
     <Using Include="Xunit" />
     <None Include="..\Catalogo.json" Link="Catalogo.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\profiles\Win11-sem-promocoes.json" Link="Win11-sem-promocoes.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

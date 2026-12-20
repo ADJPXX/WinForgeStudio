@@ -193,6 +193,89 @@ public sealed class ImageAppsTests : IDisposable
     }
 
     [Fact]
+    public void UnknownAppAndSystemManifestsRemainSeparateFromDismRemovalTargets()
+    {
+        const string vendor = "Fabrikam.PhotoStudio_4.0.8.0_x64__a1b2c3d4e5f6g";
+        const string host = "Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy";
+        string file = Write($@"Program Files\WindowsApps\{vendor}\AppxManifest.xml", Manifest("Fabrikam.PhotoStudio"));
+        string system = Write($@"Windows\SystemApps\{host}\AppxManifest.xml", Manifest("Microsoft.Windows.StartMenuExperienceHost"));
+        var result = ImageAppInventory.Read(mount, "PackageName: " + Copilot, default);
+        Assert.Null(result.Warning);
+        Assert.Equal(Copilot, Assert.Single(result.Apps).Name);
+        Assert.Equal(vendor, Assert.Single(result.StagedApps));
+        Assert.Equal(host, Assert.Single(result.SystemApps));
+        using var appLock = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var hostLock = File.Open(system, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.True(appLock.Length > 0 && hostLock.Length > 0);
+    }
+
+    [Fact]
+    public void DeduplicationFollowsPublisherAndFamilyInsteadOfLanguageArchitectureOrTitle()
+    {
+        const string vendor = "Fabrikam.PhotoStudio";
+        const string second = "Fabrikam.PhotoStudio_4.0.8.0_x64__b1c2d3e4f5g6h";
+        Write($@"Windows\SystemApps\{vendor}_a1b2c3d4e5f6g\AppxManifest.xml", Manifest(vendor));
+        Write($@"Program Files\WindowsApps\{vendor}_4.0.8.0_x64__a1b2c3d4e5f6g\AppxManifest.xml", Manifest(vendor));
+        Write($@"Program Files\WindowsApps\{second}\AppxManifest.xml", Manifest(vendor));
+        var listed = ImageAppInventory.Read(mount, $"PackageName: {vendor}_5.0.0.1_neutral_~_A1B2C3D4E5F6G", default);
+        Assert.Single(listed.Apps);
+        Assert.Empty(listed.SystemApps);
+        Assert.Equal(second, Assert.Single(listed.StagedApps));
+        var unlisted = ImageAppInventory.Read(mount, NoApps, default);
+        Assert.Empty(unlisted.Apps);
+        Assert.Equal(vendor + "_a1b2c3d4e5f6g", Assert.Single(unlisted.SystemApps));
+        Assert.Equal(second, Assert.Single(unlisted.StagedApps));
+    }
+
+    [Theory]
+    [InlineData("Framework", "true")]
+    [InlineData("ResourcePackage", "1")]
+    public void ResourcesAndSharedFrameworksAreNotReportedAsApplications(string flag, string value)
+    {
+        string xml = Manifest("Fabrikam.Runtime").Replace("<Applications>",
+            $"<Properties><{flag}>{value}</{flag}></Properties><Applications>");
+        Write(@"Program Files\WindowsApps\Fabrikam.Runtime_4.0.8.0_x64__a1b2c3d4e5f6g\AppxManifest.xml", xml);
+        Write(@"Windows\SystemApps\Fabrikam.Runtime_a1b2c3d4e5f6g\AppxManifest.xml", xml);
+        Write(@"Program Files\WindowsApps\Fabrikam.Language_4.0.8.0_x64_pt-BR_a1b2c3d4e5f6g\AppxManifest.xml",
+            Manifest("Fabrikam.Language"));
+        var result = ImageAppInventory.Read(mount, NoApps, default);
+        Assert.Empty(result.SystemApps);
+        Assert.Empty(result.StagedApps);
+    }
+
+    [Fact]
+    public void SystemFolderMustIdentifyAValidDeclaredApplication()
+    {
+        Write(@"Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\AppxManifest.xml",
+            Manifest("Microsoft.Windows.ShellExperienceHost"));
+        Write(@"Windows\SystemApps\Fabrikam.Fake_cw5n1h2txyewy\AppxManifest.xml", Manifest("Fabrikam.Different"));
+        Write(@"Windows\SystemApps\Fabrikam.Version_cw5n1h2txyewy\AppxManifest.xml",
+            Manifest("Fabrikam.Version").Replace("4.0.8.0", "1.0.70000.0"));
+        Write(@"Windows\SystemApps\Fabrikam.Missing_cw5n1h2txyewy\Another.xml", Manifest("Fabrikam.Missing"));
+        Write(@"Windows\SystemApps\Fabrikam.DTD_cw5n1h2txyewy\AppxManifest.xml",
+            "<!DOCTYPE Package [<!ENTITY invalid 'test'>]>" + Manifest("Fabrikam.DTD"));
+        Write($@"Program Files\WindowsApps\{Clipchamp}\AppxManifest.xml", Manifest("Clipchamp.Clipchamp"));
+        var found = ImageAppInventory.Read(mount, NoApps, default);
+        Assert.Equal("ShellExperienceHost_cw5n1h2txyewy", Assert.Single(found.SystemApps));
+        Assert.Contains("SystemApps", found.Warning);
+        Assert.Empty(found.Apps);
+        Assert.Equal(Clipchamp, Assert.Single(found.StagedApps));
+    }
+
+    [Fact]
+    public async Task FailedDismListingStillReportsValidatedFilesWithoutClaimingProvisioning()
+    {
+        Write(@"Windows\SystemApps\Fabrikam.App_a1b2c3d4e5f6g\AppxManifest.xml", Manifest("Fabrikam.App"));
+        Write(@"Program Files\WindowsApps\Fabrikam.Chat_4.0.8.0_x64__a1b2c3d4e5f6g\AppxManifest.xml", Manifest("Fabrikam.Chat"));
+        var found = await ImageAppInventory.InspectAsync(mount,
+            _ => Task.FromException<string>(new AppxQueryException("Falha simulada.")), default);
+        Assert.Contains("Falha simulada.", found.Warning);
+        Assert.Empty(found.Apps);
+        Assert.Single(found.SystemApps);
+        Assert.Single(found.StagedApps);
+    }
+
+    [Fact]
     public void QueriesAreIsolatedDeduplicatedAndRestrictedToKnownTypes()
     {
         var apps = Assert.Single(MediaEngine.QueriesFor(["Appx", "Appx"]));

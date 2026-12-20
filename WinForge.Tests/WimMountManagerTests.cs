@@ -141,6 +141,20 @@ public sealed class WimMountManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task AdditionalAutomaticPassKeepsInvalidJournalWhenTargetedDiscardFails()
+    {
+        Save("Invalid");
+        before = args =>
+        {
+            if (args[0] == "/Unmount-Image") throw new IOException("Ocupada.");
+        };
+        await Assert.ThrowsAsync<AggregateException>(() => manager.RecoverAsync(workspace, default, allowGlobalCleanup: false));
+        Assert.Equal(new[] { "/Unmount-Image" }, Changes);
+        Assert.True(File.Exists(Journal));
+        Assert.True(Directory.Exists(record.Mount));
+    }
+
+    [Fact]
     public async Task CrashedChildWithUnknownStateDoesNotTriggerFileOrDismCleanup()
     {
         var exception = new ProcessCleanupException("fim incerto", new TimeoutException());
@@ -233,7 +247,7 @@ public sealed class WimMountManagerTests : IDisposable
                 (!afterWork || edited) && !Changes.Contains("/Remount-Image"))
                 inventory[0] = Entry("Needs Remount");
         };
-        var error = await Assert.ThrowsAsync<IOException>(() => MountAsync((_, _) =>
+        var error = await Assert.ThrowsAsync<PendingRemountException>(() => MountAsync((_, _) =>
         {
             edited = true;
             return Task.CompletedTask;

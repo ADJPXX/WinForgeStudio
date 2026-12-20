@@ -187,6 +187,11 @@ public partial class MainWindow : Window
 
     private void ScrollTo(Help requested, string title)
     {
+        if (ReferenceEquals(requested, Guide.AutoRecovery))
+        {
+            RecoveryToggle.Focus();
+            return;
+        }
         ItemsControl? list = model.Page switch
         {
             1 => ComponentList, 2 => TweakList, 3 => ServiceList, 4 => ProgramList,

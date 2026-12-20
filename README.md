@@ -12,6 +12,16 @@ Na tela inicial, escolha **Abrir imagem** para começar com uma ISO, um WIM ou u
 
 Se a janela estiver estreita, passe o ponteiro sobre os ícones da barra lateral para ver os nomes das seções. Use **Ctrl+K** para buscar uma opção e **F1** para abrir ou recolher o inspetor. O botão **Revisar** leva à tela **Construir**, onde você pode conferir as alterações antes de gerar a mídia.
 
+## Aplicativos e menu Iniciar
+
+Em **Apps da ISO → Iniciar e promoções**, selecione os aplicativos a excluir ou use **Selecionar promoções**. O atalho inclui WhatsApp, Adobe Express, LinkedIn e Spotify, reduz instalações sugeridas e propõe uma lista inicial com Configurações e Explorador no Windows 11 compatível. Cada escolha pode ser desmarcada separadamente.
+
+O [perfil de exemplo para Windows 11](profiles/Win11-sem-promocoes.json) contém essas seis escolhas. Abrir um perfil substitui as escolhas anteriores. Para manter a configuração atual, use o botão da tela e salve outro JSON. O [guia de aplicativos](GUIA.md#iniciar-e-promoções) detalha os limites por edição e a verificação no primeiro acesso.
+
+## Recuperação automática
+
+Em **Imagem**, ative **Recuperação automática** para tentar liberar montagens órfãs e repetir leituras temporariamente bloqueadas. O WinForge também tenta de novo ao encontrar um perfil JSON em uso durante a leitura ou a gravação. A geração da mídia nunca se repete sozinha. A opção começa desativada e fica salva para o usuário deste PC. Consulte os [limites da recuperação](GUIA.md#cancelamento-e-recuperação).
+
 ## Reutilizar as configurações ao formatar
 
 Use **Salvar JSON** (**Ctrl+S**) na barra superior. Guarde o arquivo fora do disco que será formatado. Para refazer a mídia, escolha **Abrir JSON** (**Ctrl+O**), selecione a ISO quando solicitado e confira a revisão. A importação exige confirmação quando encontra diferenças entre o perfil e a mídia.
@@ -57,20 +67,20 @@ No GitHub Actions, o fluxo manual [Build Release](.github/workflows/release.yml)
 
 ## Base de conhecimento
 
-As **233 fichas** têm identificador estável, categoria, subcategoria, explicações em português, nível de risco, versões previstas, ação técnica e palavras-chave em português e inglês. Para experimentar a busca, digite **recall**. O [exemplo do inspetor](docs/recall.png) distingue a política de capturas, o recurso opcional e o componente de IA compartilhado.
+As **260 fichas** têm identificador estável, categoria, subcategoria, explicações em português, nível de risco, versões previstas, ação técnica e palavras-chave em português e inglês. Para experimentar a busca, digite **recall**. O [exemplo do inspetor](docs/recall.png) distingue a política de capturas, o recurso opcional e o componente de IA compartilhado.
 
 | Área | Fichas |
 | --- | ---: |
-| Famílias de aplicativos Appx | 71 |
+| Famílias de aplicativos Appx | 96 |
 | Recursos opcionais | 22 |
 | Recursos sob demanda | 28 |
 | Pacotes de manutenção do sistema | 6 |
-| Privacidade e telemetria | 29 |
+| Privacidade e telemetria | 31 |
 | Interface e Explorador | 29 |
 | Desempenho e jogos | 16 |
 | Windows Update | 6 |
 | Serviços | 26 |
-| **Total** | **233** |
+| **Total** | **260** |
 
 O [catálogo JSON](Catalogo.json) é uma exportação legível das definições C# em `WinForge.KnowledgeBase`. O aplicativo usa as definições compiladas. Para alterar uma ficha, edite o código e regenere o JSON usando PowerShell 7.4 ou superior. Depois execute os testes pelo script de compilação. O teste de integridade compara todo o conteúdo exportado com a base compilada.
 

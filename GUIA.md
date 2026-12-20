@@ -78,9 +78,12 @@ Para o `install.wim` extraído de uma ISO, o WinForge monta o índice em modo de
 
 - **Appx provisionado** indica um pacote listado pelo [DISM na imagem offline](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/take-inventory-of-an-image-or-component-using-dism). Marcar a linha solicita a retirada do provisionamento. O inspetor mostra a identidade completa que será revalidada na geração.
 - **Instalador de desktop** indica que a edição contém `OneDriveSetup.exe` em `Windows\System32` ou `Windows\SysWOW64`. A mesma opção aparece em **Ajustes**. Ela também bloqueia a sincronização. Se a integração Appx do OneDrive estiver presente, terá uma linha própria.
-- **Apenas arquivos** indica uma aplicação do catálogo com manifesto em `Program Files\WindowsApps`. Sem confirmação do provisionamento, o item fica disponível para consulta. Nenhum arquivo dessas pastas é apagado manualmente.
+- **Apenas arquivos** indica uma aplicação com manifesto verificado em `Program Files\WindowsApps`. A busca inclui nomes fora do catálogo. O manifesto sozinho não autoriza um comando de remoção offline.
+- **Apps do sistema** mostra aplicativos identificados por manifesto em `Windows\SystemApps`. Os componentes protegidos ficam disponíveis para consulta.
+- **Programas Win32** inclui o OneDrive e as entradas de desinstalação encontradas nos registros de 32 e 64 bits da hive SOFTWARE. Essas entradas podem ser residuais. Programas portáteis e instalações por usuário podem ficar de fora. O WinForge não executa desinstaladores obtidos da imagem.
+- **Apps removíveis** restringe a lista aos pacotes Appx liberados e ao instalador do OneDrive, quando presente. **Marcar filtrados** e **Desmarcar filtrados** respeitam a busca e o filtro de risco. Confirme os itens e confira o impacto antes de construir.
 - **Ver catálogo** mostra referências ainda sem confirmação na edição. Clique em **Ver detectados** para retornar ao inventário. Alguns aplicativos são baixados depois da instalação. Uma oferta no menu Iniciar, por si só, não comprova que o pacote esteja na ISO.
-- **Leitura parcial** pede uma conferência no console. Se a consulta Appx do DISM retornar erro, o WinForge ainda procura o instalador de desktop e os manifestos. Nenhum pacote Appx poderá ser removido com base somente nos arquivos.
+- **Leitura parcial** pede uma conferência no console. Se a consulta Appx do DISM retornar erro, o WinForge ainda procura o instalador de desktop e os manifestos. O motor exige uma identidade completa do DISM para retirar o provisionamento offline.
 
 Use **Ler recursos e pacotes** e escolha a categoria na lista à esquerda do filtro. Essa leitura adicional fica separada da identificação automática de aplicativos.
 
@@ -94,6 +97,25 @@ Use **Ler recursos e pacotes** e escolha a categoria na lista à esquerda do fil
 As ativações usam `/LimitAccess`. Se faltar conteúdo, indique a pasta de origem apropriada. Para recursos opcionais, o aplicativo procura `sources\sxs` na ISO quando a fonte foi deixada em branco. A lista reflete a imagem real. Edge, Recall, Copilot ou outros componentes podem estar ausentes, protegidos ou disponíveis por outro mecanismo da edição.
 
 **Liberar pacotes do sistema** aparece em **Pacotes do sistema** e **Todos os tipos**. Identidades essenciais reconhecidas e estados pendentes continuam bloqueados. Essa proteção não cobre todas as dependências. Para importar remoções desse tipo, selecione antes a edição correspondente e libere os pacotes nessa sessão. Sem essa autorização, a importação oferece ignorar essas remoções.
+
+### Iniciar e promoções
+
+Um aplicativo fixado pode ser um atalho para baixar conteúdo da Store. A origem também pode ser o provisionamento da imagem, uma restauração ou uma instalação posterior. Use os controles conforme o resultado desejado.
+
+1. Abra **Apps da ISO → Iniciar e promoções**. **Selecionar promoções** propõe WhatsApp, Adobe Express, LinkedIn e Spotify e o ajuste de instalações sugeridas. Também propõe o layout mínimo nas builds 26100 ou posteriores ou se a build ainda for desconhecida. Confira as opções antes de confirmar. O botão acrescenta escolhas ao plano atual.
+2. **Iniciar só com Configurações e Explorador** substitui a lista inteira de atalhos fixados, incluindo os outros atalhos legítimos. O layout permite personalizar o Iniciar após a primeira aplicação. Para preservar os fixados originais, deixe a opção desmarcada. A [política da Microsoft](https://learn.microsoft.com/windows/configuration/start/layout) requer Windows 11 Pro, Enterprise ou Education a partir do 24H2 com KB5062660. A edição Home não está entre as compatíveis. O layout não desinstala programas.
+3. **Reduzir instalações de apps sugeridos** altera preferências do perfil padrão. A edição pode ignorá-las. A política separada de experiências do consumidor tem [suporte restrito por edição](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-experience#allowwindowsconsumerfeatures).
+4. Marque **Remover WhatsApp**, **Remover Adobe Express** ou outros apps. O WinForge consulta o DISM após integrar atualizações e remove apenas os provisionamentos correspondentes. Antes de salvar, verifica se o DISM ainda lista algum alvo. Se a mesma identidade tiver sido marcada nas duas telas, ela será removida apenas uma vez.
+5. No primeiro acesso de cada nova conta, `RunOnce\WinForgeApps` chama `%SystemRoot%\WinForge\FirstSignInApps.ps1` com Windows PowerShell. Ele procura os nomes escolhidos e tenta remover apenas pacotes removíveis da conta atual. Para apps fora do catálogo exige a família completa, incluindo o publicador, confirmada novamente na imagem de trabalho. Um manifesto sozinho nunca provoca exclusão de arquivos.
+6. Use **Salvar JSON** para guardar o plano. Para começar do zero com as seis escolhas, abra [o perfil de exemplo](profiles/Win11-sem-promocoes.json). A importação substitui o plano atual. Perfis anteriores continuam válidos e não ativam a nova limpeza por conta própria.
+7. Gere outra imagem e instale a edição principal em uma VM. Para isolar o teste, configure uma conta nova sem restaurar backup. Após a entrada, confira `%LOCALAPPDATA%\WinForge-Apps.log` e execute o comando abaixo no PowerShell do Windows de teste.
+
+```powershell
+$nomes = @('5319275A.WhatsAppDesktop', 'AdobeSystemsIncorporated.AdobeCreativeCloudExpress', '7EE7776C.LinkedInforWindows', 'SpotifyAB.SpotifyMusic')
+Get-AppxPackage | Where-Object { $_.Name -in $nomes } | Select-Object Name, PackageFullName
+```
+
+Uma saída vazia após execução bem-sucedida indica que os quatro nomes não estão registrados para essa conta naquele momento. Confira também o Iniciar. Um aplicativo web instalado pelo navegador ou uma oferta de download pode ter outro mecanismo. Uma política corporativa pode bloquear scripts. A verificação é pontual e não bloqueia downloads posteriores ou restaurações de backup. As opções são gravadas no índice principal e acompanham saídas ISO, WIM e ESD. As outras edições mantidas permanecem originais.
 
 ## Ajustes e serviços
 
@@ -183,6 +205,12 @@ A escrita ocorre em segundo plano. O fechamento normal aguarda a fila. Uma inter
 Use **Cancelar** uma vez e aguarde. O WinForge solicita a saída da árvore do comando ativo, aguarda a liberação das hives e descarta a cópia interrompida. O encerramento de uma gravação pode inutilizar essa cópia. A próxima tentativa deve partir da origem preservada. O descarte e a descarga de hives já iniciados continuam mesmo com o cancelamento solicitado.
 
 Ao abrir, o aplicativo procura automaticamente trabalhos interrompidos. A recuperação pode descartar alterações não gravadas e remover cópias interrompidas. As seleções e a mídia original do projeto atual permanecem disponíveis.
+
+Para tratar falhas durante o uso, ative **Recuperação automática** no rodapé da tela **Imagem**. A opção começa desativada. O WinForge guarda a escolha em `%LOCALAPPDATA%\WinForge\preferences.json`, separada do perfil JSON e da ISO. Se esse arquivo estiver inválido, a aplicação o preserva, registra um aviso e mantém a opção desativada. A verificação normal ao abrir continua disponível em ambos os modos.
+
+- Antes de inspecionar uma edição ou iniciar a geração, o WinForge verifica se há pendências. Se uma operação de imagem falhar e deixar resíduos recuperáveis, ele faz uma tentativa adicional de limpeza. Essa etapa valida a identificação da sessão, libera as hives, confere as montagens com o DISM e remove cópias interrompidas. A tentativa adicional não usa comandos globais de limpeza do DISM.
+- Se uma leitura falhar por bloqueio temporário, a inspeção ou a consulta de pacotes Appx pode ser repetida uma vez. Ao abrir ou salvar um perfil ou exportar o log, o WinForge faz até duas novas tentativas por arquivo em uso, após 250 e 500 ms.
+- O WinForge registra as tentativas no console e no log. Cancelamento, falta de permissão e dados inválidos interrompem a operação. A geração e a gravação das alterações no WIM nunca são repetidas automaticamente. Se a geração falhar, confira o log antes de solicitá-la de novo.
 
 Para repetir a verificação, clique em **Recuperar montagens** na parte inferior da barra lateral. Em janelas estreitas, procure o ícone com a dica **Limpar Montagens Órfãs**. Acompanhe o console. O WinForge verifica os arquivos `active_mounts.json`, `.hive-*.lock` e os antigos `.wf-*.json` em `%ProgramFiles%\WinForge Studio\Jobs\<GUID>`.
 

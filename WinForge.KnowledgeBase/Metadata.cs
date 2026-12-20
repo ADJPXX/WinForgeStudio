@@ -47,6 +47,7 @@ public record TechnicalImplementation(string Kind)
 {
     public RegistrySetting[]? Registry { get; init; }
     public string[]? RemoveFiles { get; init; }
+    public IReadOnlyDictionary<string, string>? WriteFiles { get; init; }
     public string? ServiceName { get; init; }
     public int? Start { get; init; }
     public IReadOnlyDictionary<string, int>? StartupModes { get; init; }
@@ -236,6 +237,7 @@ public static partial class Catalog
         return new("Registry")
         {
             Registry = t.Edits.Select(ConvertEdit).ToArray(),
+            WriteFiles = t.PreviousId == "minimal-pins" ? new Dictionary<string, string> { [StartLayoutPath] = StartLayout } : null,
             RemoveFiles = t.PreviousId == "onedrive" ? [@"Windows\System32\OneDriveSetup.exe", @"Windows\SysWOW64\OneDriveSetup.exe"] : null
         };
     }

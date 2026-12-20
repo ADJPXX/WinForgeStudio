@@ -20,6 +20,7 @@ public sealed class ImageWorkflowTests : IDisposable
 
     private sealed class Session(bool newer) : IStudioSession
     {
+        public AutomaticRecovery Recovery { get; } = new();
         public ImageSource? Source { get; private set; }
         public List<(int Index, bool Advanced)> Reads { get; } = [];
         public List<BuildRequest> Builds { get; } = [];
@@ -120,6 +121,101 @@ public sealed class ImageWorkflowTests : IDisposable
             Assert.Empty(Dialogs.Errors);
             Assert.Empty(Dialogs.Answers);
         }
+    }
+
+    [Fact]
+    public async Task PromotionChoicesWorkWithoutTheAppInDismAndSurviveJsonAndBuild()
+    {
+        await using (var workflow = new Workflow(ProfilePath))
+        {
+            var vm = workflow.Model;
+            vm.Page = 1;
+            vm.TogglePromotionsCommand.Execute(null);
+            Assert.True(vm.ShowInventoryList);
+            Assert.True(vm.ShowPromotions);
+            workflow.Dialogs.Answers.Enqueue(false);
+            vm.SelectPromotionsCommand.Execute(null);
+            Assert.Empty(vm.Review);
+            workflow.Dialogs.Answers.Enqueue(true);
+            vm.SelectPromotionsCommand.Execute(null);
+            Assert.Equal(6, vm.Review.Count);
+            Assert.Contains("Adobe Express", workflow.Dialogs.Questions.Last());
+            Assert.DoesNotContain(vm.Review, row => row.Help.Id == "priv-disable-consumer-experiences");
+            await vm.SaveProfileCommand.ExecuteAsync(null);
+        }
+
+        var profile = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(new[] { "appx-adobe-express", "appx-linkedin", "appx-spotify", "appx-whatsapp" }, profile.FirstSignInApps.Order());
+        Assert.Empty(profile.Components);
+        Assert.Contains("ui-minimal-start-pins", profile.Tweaks.Keys);
+        Assert.Contains("priv-reduce-promoted-apps", profile.Tweaks.Keys);
+
+        await using var restored = new Workflow(ProfilePath);
+        var model = restored.Model;
+        restored.Dialogs.Answers.Enqueue(true);
+        await model.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Equal(6, model.Review.Count);
+        model.Page = 1;
+        await model.OpenCommand.ExecuteAsync(null);
+        model.Query = "WhatsApp";
+        var result = Assert.Single(model.Results, r => r.Help.Id == "first-sign-in-appx-whatsapp");
+        model.GoToCommand.Execute(result);
+        Assert.True(model.ShowPromotions);
+        Assert.True(model.ComponentList.Single(c => c.Help == result.Help).Selected);
+        restored.Dialogs.Answers.Enqueue(true);
+        await model.GenerateCommand.ExecuteAsync("iso");
+        var request = Assert.Single(restored.Session.Builds);
+        Assert.Equal(profile.FirstSignInApps, request.Profile.FirstSignInApps);
+        Assert.Empty(request.Profile.Components);
+    }
+
+    [Fact]
+    public async Task SearchingForAnAbsentAppOffersOnlyAConditionalChoice()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        vm.Page = 1;
+        await vm.OpenCommand.ExecuteAsync(null);
+        vm.AppFilter = "Adobe Express";
+        var target = Assert.Single(vm.ComponentList);
+        Assert.Equal("first-sign-in-appx-adobe-express", target.Help.Id);
+        Assert.Contains("Se encontrado", target.Hint);
+        target.Selected = true;
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Equal(target.Help, Assert.Single(vm.Review).Help);
+        vm.KindIndex = 7;
+        Assert.All(vm.ComponentList, row => Assert.True(row.Available));
+        Assert.DoesNotContain(target, vm.ComponentList);
+        Assert.DoesNotContain(vm.Components, row => row.Help.Id == "appx-adobe-express");
+    }
+
+    [Fact]
+    public async Task BulkSelectionOnlyAffectsFilteredRemovableAppsAndRequiresConfirmation()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        vm.Page = 1;
+        await vm.OpenCommand.ExecuteAsync(null);
+        await workflow.SelectProAsync();
+        vm.KindIndex = 7;
+        vm.AppFilter = "clipchamp";
+        workflow.Dialogs.Answers.Enqueue(false);
+        vm.SelectFilteredAppsCommand.Execute("select");
+        Assert.Empty(vm.Review);
+        workflow.Dialogs.Answers.Enqueue(true);
+        vm.SelectFilteredAppsCommand.Execute("select");
+        Assert.Equal("appx-clipchamp", Assert.Single(vm.Review).Help.Id);
+        vm.AppFilter = "";
+        workflow.Dialogs.Answers.Enqueue(true);
+        vm.SelectFilteredAppsCommand.Execute("select");
+        Assert.Equal(3, vm.Review.Count);
+        Assert.DoesNotContain(vm.Review, r => r.Help.Technical.Contains(Staged));
+        vm.AppFilter = "clipchamp";
+        vm.SelectFilteredAppsCommand.Execute("clear");
+        Assert.Equal(2, vm.Review.Count);
+        vm.KindIndex = 5;
+        vm.SelectFilteredAppsCommand.Execute("select");
+        Assert.Equal(2, vm.Review.Count);
     }
 
     [Fact]

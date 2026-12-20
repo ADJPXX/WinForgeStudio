@@ -37,7 +37,8 @@ public sealed partial class StudioViewModel : ObservableObject
     public IEnumerable<Field> AppOptions => fields.Except(Options);
     public string[] Risks { get; } = ["Todos os riscos", "Seguro", "Moderado", "Avançado"];
     public string[] Categories { get; }
-    public string[] Kinds { get; } = ["Aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema", "Todos os tipos", "Só no catálogo"];
+    public string[] Kinds { get; } = ["Aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema",
+        "Todos os tipos", "Só no catálogo", "Iniciar e promoções", "Apps removíveis", "Apps do sistema", "Programas Win32"];
     public Choice Compression { get; }
     public Choice Prompt { get; }
     public Choice Unlock { get; }
@@ -82,9 +83,10 @@ public sealed partial class StudioViewModel : ObservableObject
     }
     public string[] Modes { get; } = ["Automático", "Manual", "Desativado"];
 
-    public StudioViewModel(IStudioSession session, Dialogs dialogs, ConsoleModel log)
+    public StudioViewModel(IStudioSession session, Dialogs dialogs, ConsoleModel log, IRecoveryPreferences? preferences = null)
     {
         this.session = session;
+        recoveryPreferences = preferences ?? new RecoveryPreferences();
         this.dialogs = dialogs;
         Log = log;
         Choice Make(TweakDefinition t) => new(t, t.Help, t.Category,
@@ -92,6 +94,9 @@ public sealed partial class StudioViewModel : ObservableObject
         Tweaks = Catalog.Tweaks.Where(t => t.Service == null).Select(Make).ToList();
         Categories = ["Todas as categorias", .. Tweaks.Select(t => t.Group).Distinct()];
         oneDrive = Tweaks.Single(c => c.Help.Id == "priv-remove-onedrive");
+        appSettings = new[] { "ui-minimal-start-pins", "priv-reduce-promoted-apps", "priv-disable-consumer-experiences" }
+            .Select(id => Tweaks.Single(c => c.Help.Id == id)).ToArray();
+        firstSignIn = AppExclusions.Options.Select(NewExclusion).ToArray();
         references = Catalog.Packages.Select(p => new Choice(p, p.ReferenceHelp, p.Kind,
             $"Referência • {p.Subcategory} • sem detecção confirmada", Changed) { Available = false }).ToArray();
         Services = Catalog.Tweaks.Where(t => t.Service != null).Select(Make).ToList();
@@ -151,7 +156,13 @@ public sealed partial class StudioViewModel : ObservableObject
     }
     partial void OnRiskIndexChanged(int value) => Filter();
     partial void OnCategoryIndexChanged(int value) => OnPropertyChanged(nameof(TweakList));
-    partial void OnKindIndexChanged(int value) { OnPropertyChanged(nameof(ComponentList)); NotifyInventory(); }
+    partial void OnKindIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(ComponentList));
+        NotifyInventory();
+        if (value == Promotions) Inspector = Guide.Promotions;
+        EnsureAppsVisible();
+    }
     partial void OnPrimaryChanged(EditionRow? value)
     {
         foreach (var row in Editions) row.Primary = row == value;
@@ -210,10 +221,13 @@ public sealed partial class StudioViewModel : ObservableObject
         void Add(Help help, int page) => rows.Add(new(help, page, Nav[page].Name));
         foreach (var entry in Components.Concat(Tweaks).Concat(Services).Where(c => !selected || c.Selected))
         {
-            if (entry.Item is Component || (entry == oneDrive && HasOneDrive))
+            if (appSettings.Contains(entry)) rows.Add(new(entry.Help, 1, "Iniciar e promoções"));
+            else if (entry.Item is Component || (entry == oneDrive && HasOneDrive))
                 rows.Add(new(entry.Help, 1, "Na imagem • " + entry.Hint));
             else Add(entry.Help, entry.IsService ? 3 : 2);
         }
+        foreach (var row in SignInChoices.Where(c => !selected || c.Selected))
+            rows.Add(new(row.Help, 1, "Iniciar e promoções • " + row.Hint));
         foreach (var f in fields.Where(f => !selected || f.Active))
             Add(f.Help, f.Help.Category.StartsWith("Programas") ? 4 : 5);
         foreach (var q in Queue) Add(q.Help, 4);
@@ -232,6 +246,7 @@ public sealed partial class StudioViewModel : ObservableObject
             foreach (var preset in Presets) Add(preset.Help, 7);
             for (var i = 0; i < Nav.Length; i++) Add(Guide.Sections[i], i);
             Add(Guide.Updates, 6); Add(Guide.Boot, 0); Add(Guide.Editions, 0); Add(Guide.Packages, 1); Add(Guide.Recovery, 0);
+            Add(Guide.AutoRecovery, 0);
         }
         return rows;
     }
@@ -306,7 +321,8 @@ public sealed partial class StudioViewModel : ObservableObject
     {
         Query = "";
         RiskIndex = CategoryIndex = 0;
-        KindIndex = references.Any(c => c.Help == result.Help) ? 5 :
+        KindIndex = SignInChoices.Concat(appSettings).Any(c => c.Help == result.Help) ? Promotions :
+            references.Any(c => c.Help == result.Help) ? 5 :
             Components.Any(c => c.Help == result.Help && c.Group != "Appx") ? 4 : 0;
         AppFilter = "";
         Page = result.Page;

@@ -4,6 +4,12 @@ namespace WinForge.UI;
 
 internal static class Guide
 {
+    public static readonly Help AutoRecovery = new("Recuperação automática", "Preferências do WinForge",
+        "Procura montagens órfãs, hives pendentes e cópias de trabalho interrompidas antes da edição e após falhas. Se um arquivo estiver ocupado, aguarda um instante antes de tentar de novo.",
+        "Permite retomar uma inspeção após bloqueio temporário sem perder o plano. A preferência fica neste computador, separada da ISO e do perfil JSON.",
+        "A limpeza descarta alterações da cópia temporária interrompida. A geração e o commit nunca são repetidos automaticamente. Permissões, falta de espaço, diários inconsistentes e processos sem encerramento confirmado exigem atenção. O botão Recuperar montagens continua disponível.",
+        Risk.Moderate, "Uma passagem adicional de recuperação por falha • somente áreas verificadas\nreg unload → inventário DISM → remontagem e descarte direcionado quando necessário\nInspeção transitória • uma repetição\nPerfis e exportação de log • até duas repetições por bloqueio, após 250 e 500 ms\n%LOCALAPPDATA%\\WinForge\\preferences.json");
+
     public static readonly Help Recovery = new("Limpar Montagens Órfãs", "Recuperação",
         "Verifica os diários do WinForge após falha, cancelamento ou fechamento inesperado. Tenta liberar primeiro as hives e depois as imagens de trabalho.",
         "Permite repetir a recuperação sem reiniciar o computador. A origem e as seleções do projeto aberto são mantidas.",
@@ -28,11 +34,17 @@ internal static class Guide
         "Escolher o índice errado deixa o Setup sem o driver ou sem as chaves de compatibilidade. Confira o nome do índice.",
         Risk.Moderate, @"sources\boot.wim → /Mount-Image /Index:<índice> → /Commit");
 
+    public static readonly Help Promotions = new("Iniciar e promoções", "Apps da ISO",
+        "Um atalho no Iniciar pode oferecer um download da Store. Os controles de fixação alteram o menu e os de remoção procuram pacotes reais na edição e na primeira entrada de cada nova conta.",
+        "Selecione os aplicativos individualmente ou use o atalho de seleção para WhatsApp, Adobe Express, LinkedIn e Spotify. Salve as escolhas em JSON para reutilizá-las em outras imagens.",
+        "O layout substitui os fixados iniciais nos sistemas compatíveis. Aplicativos restaurados de backup, programas Win32, aplicativos web ou downloads posteriores podem reaparecer. Confira também o log da nova conta.",
+        Risk.Moderate, "ConfigureStartPins • LayoutModification.json\nNTUSER • ContentDeliveryManager\nDISM • /Remove-ProvisionedAppxPackage\nNTUSER • RunOnce\\WinForgeApps\n%LOCALAPPDATA%\\WinForge-Apps.log");
+
     public static readonly Help Inventory = new("Aplicativos pré-instalados", "Apps da ISO",
         "Ao entrar em Apps da ISO, o WinForge consulta a edição escolhida e procura o instalador do OneDrive. A leitura fica disponível nesta sessão. Use Atualizar apps para repetir a consulta ou Ler recursos e pacotes para examinar outros componentes.",
         "A marcação indica remoção na próxima geração. A inspeção usa uma cópia temporária e descarta a montagem. Você pode guardar as escolhas em Salvar JSON.",
-        "Um manifesto sem confirmação do DISM aparece somente para leitura. Aplicativos baixados depois da instalação podem não constar na mídia. Recursos adicionais podem exigir uma fonte compatível.",
-        Risk.Safe, "dism /Image:<montagem> /Get-ProvisionedAppxPackages\nWindows\\System32 e SysWOW64\\OneDriveSetup.exe\nProgram Files\\WindowsApps\\<pacote>\\AppxManifest.xml\n/Get-Features • /Get-Capabilities • /Get-Packages");
+        "Um manifesto ou registro Win32 isolado aparece para consulta. Para apps que aparecem depois da instalação ou atalhos da Store, abra Iniciar e promoções.",
+        Risk.Safe, "dism /Image:<montagem> /Get-ProvisionedAppxPackages\nWindows\\System32 e SysWOW64\\OneDriveSetup.exe\nProgram Files\\WindowsApps e Windows\\SystemApps • AppxManifest.xml\nSOFTWARE • Uninstall (64 e 32 bits)\n/Get-Features • /Get-Capabilities • /Get-Packages");
 
     public static readonly Help Payload = new("Origem dos arquivos de recursos", "Componentes",
         "Uma pasta FoD ou SxS fornece arquivos ausentes para habilitar recursos opcionais e sob demanda. Clique novamente para voltar à seleção automática.",

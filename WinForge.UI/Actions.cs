@@ -154,6 +154,11 @@ public sealed partial class StudioViewModel
                 warning += $"\n\nFora da faixa prevista para a build {build}. Estas alterações podem não ter efeito.\n• " +
                     string.Join("\n• ", mismatches);
         }
+        int signInCount = snapshot.FirstSignInApps.Count + snapshot.FirstSignInFamilies.Count;
+        if (signInCount != 0)
+            warning += $"\n\nO WinForge verificará {signInCount} aplicativo(s) na imagem e tentará removê-los pelo PowerShell no primeiro acesso de cada nova conta.";
+        if (snapshot.Tweaks.ContainsKey("ui-minimal-start-pins"))
+            warning += "\n\nOs fixados iniciais serão substituídos nas edições compatíveis do Windows 11 Pro, Enterprise ou Education a partir do 24H2 com KB5062660.";
         if (setup.Password.Length > 0) warning += "\nA senha temporária ficará legível na ISO.";
         if (Queue.Count > 0) warning += "\nOs programas escolhidos serão incorporados e executados no sistema de destino. Confirme a origem e os argumentos.";
         if (!dialogs.Confirm($"{Summary}\n\nDestino\n{target}{warning}\n\nConfirmar a geração?")) return;

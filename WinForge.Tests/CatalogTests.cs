@@ -63,7 +63,12 @@ public sealed class CatalogTests
             if (e.Hive == Hive.System) Assert.StartsWith(@"ControlSet007\", key);
             Assert.Contains(e.Describe(), t.Help.Technical);
             Assert.Contains(e.Key, t.Help.Technical);
-            Assert.Contains(e.Value is int ? "REG_DWORD" : "REG_SZ", t.Help.Technical);
+            Assert.Contains(e.DataType switch
+            {
+                RegistryType.DWORD => "REG_DWORD",
+                RegistryType.ExpandString => "REG_EXPAND_SZ",
+                _ => "REG_SZ"
+            }, t.Help.Technical);
         }
         if (t.Service is null) return;
         Assert.Equal(4, t.Edits.Single().Value);

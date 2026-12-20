@@ -133,7 +133,8 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
                 (stdout + stderr).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).TakeLast(8));
             string error = $"{stage} • {tool} retornou {code} (0x{code:X8}). {tail}".TrimEnd();
             if (dism && args.Contains("/Get-ProvisionedAppxPackages"))
-                throw new AppxQueryException(error);
+                throw new AppxQueryException(error, code);
+            if (dism) throw new DismFailure(error, code);
             throw new InvalidOperationException(error);
         }
         Report(stage, code == 3010 ? "Concluído com reinicialização pendente na imagem." : "Concluído.", 100);

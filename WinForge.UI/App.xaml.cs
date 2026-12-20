@@ -17,6 +17,7 @@ public partial class App : Application
                 .AddSingleton(_ => ConsoleModel.StartSession())
                 .AddSingleton<IProgress<MediaProgress>>(s => s.GetRequiredService<ConsoleModel>())
                 .AddSingleton<IStudioSession, StudioSession>()
+                .AddSingleton<IRecoveryPreferences, RecoveryPreferences>()
                 .AddSingleton<Dialogs>()
                 .AddSingleton<StudioViewModel>()
                 .AddSingleton<MainWindow>().BuildServiceProvider();

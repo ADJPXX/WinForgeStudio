@@ -203,6 +203,9 @@ internal static class DismCommands
         "Edge.Webview2.Platform", "Microsoft-Edge-WebView-FOD-Package"
     ];
 
+    internal static bool IsEssential(string name) =>
+        Essential.Any(token => name.Contains(token, StringComparison.OrdinalIgnoreCase));
+
     private static bool IsPrintingFeature(Component item) => item.Kind == "Feature" &&
         (item.Name.Equals("Printing-Foundation-Features", StringComparison.OrdinalIgnoreCase) ||
          item.Name.Equals("Printing-Foundation-InternetPrinting-Client", StringComparison.OrdinalIgnoreCase));
@@ -210,7 +213,7 @@ internal static class DismCommands
     // Revalidar mesmo que o objeto venha de uma interface ou perfil que tenha removido a trava.
     public static bool Protected(Component item) =>
         item.Locked || !SafeId.IsMatch(item.Name) ||
-        (!IsPrintingFeature(item) && Essential.Any(token => item.Name.Contains(token, StringComparison.OrdinalIgnoreCase))) ||
+        (!IsPrintingFeature(item) && IsEssential(item.Name)) ||
         item.Kind switch
         {
             "Appx" => item.State != "Provisioned" || !IsAppxId(item.Name),

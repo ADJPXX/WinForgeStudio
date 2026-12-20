@@ -266,7 +266,45 @@
    <TabControl x:Name="Tabs" Grid.Row="1" SelectedIndex="{Binding View, Mode=OneWay}" TextElement.Foreground="{StaticResource Fg}">
     <TabControl.Template><ControlTemplate TargetType="TabControl"><ContentPresenter ContentSource="SelectedContent"/></ControlTemplate></TabControl.Template>
     <TabItem>
-     <Grid>
+     <DockPanel>
+      <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0"
+              Tag="{x:Static local:Guide.AutoRecovery}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
+       <DockPanel>
+        <Button DockPanel.Dock="Right" Style="{StaticResource HelpButton}" Tag="{x:Static local:Guide.AutoRecovery}"/>
+        <Button x:Name="RecoveryToggle" Command="{Binding ToggleRecoveryCommand}" Cursor="Hand"
+                AutomationProperties.Name="Recuperação automática" AutomationProperties.ItemStatus="{Binding RecoveryState}"
+                ToolTip="Tentar liberar montagens órfãs e repetir leituras bloqueadas. A geração da ISO não é repetida.">
+         <Button.Template>
+          <ControlTemplate TargetType="Button">
+           <Border Background="Transparent" Padding="4,4">
+            <DockPanel>
+             <Border DockPanel.Dock="Right" x:Name="Track" Background="#344359" CornerRadius="10" Width="36" Height="20" VerticalAlignment="Center">
+              <Ellipse x:Name="Knob" Width="14" Height="14" Fill="White" HorizontalAlignment="Left" Margin="3,0"/>
+             </Border>
+             <TextBlock DockPanel.Dock="Right" Text="{Binding RecoveryState}" Foreground="{StaticResource Muted}" FontSize="12" Margin="12,0" VerticalAlignment="Center"/>
+             <local:Symbol DockPanel.Dock="Left" NameKey="recovery" Width="17" Height="17" Foreground="{StaticResource Accent}" Margin="0,0,10,0"/>
+             <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="Title" Text="Recuperação automática" FontWeight="SemiBold" Foreground="{StaticResource Fg}"/>
+              <TextBlock Text="Libera montagens órfãs e repete leituras bloqueadas." Style="{StaticResource OptionalCaption}" Margin="0,2,0,0"/>
+             </StackPanel>
+            </DockPanel>
+           </Border>
+           <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding AutomaticRecoveryEnabled}" Value="True">
+             <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
+             <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+             <Setter TargetName="Knob" Property="Fill" Value="#0B0E14"/>
+            </DataTrigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Title" Property="Foreground" Value="{StaticResource Accent}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Title" Property="Foreground" Value="{StaticResource Accent}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </Button.Template>
+        </Button>
+       </DockPanel>
+      </Border>
+      <Grid>
       <ScrollViewer x:Name="Welcome" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center" Visibility="{Binding NeedsSource,Converter={StaticResource Vis}}">
        <StackPanel VerticalAlignment="Center" x:Name="WelcomeBody">
         <Border x:Name="Hero" Style="{StaticResource Interactive}" Tag="{x:Static local:Guide.Source}" Background="Transparent" BorderThickness="0" CornerRadius="0" Padding="0" Margin="0">
@@ -394,7 +432,8 @@
         </Border>
        </StackPanel>
       </ScrollViewer>
-     </Grid>
+      </Grid>
+     </DockPanel>
     </TabItem>
      <TabItem>
       <Grid>
@@ -411,6 +450,7 @@
           </Button>
           <Button Content="Ver catálogo" Command="{Binding ToggleCatalogCommand}" Margin="10,0,0,0"/>
          </StackPanel>
+         <Button HorizontalAlignment="Center" Content="Iniciar e promoções" Style="{StaticResource Link}" Command="{Binding TogglePromotionsCommand}" Margin="0,12,0,0"/>
         </StackPanel>
        </ScrollViewer>
       <DockPanel Visibility="{Binding ShowInventoryList,Converter={StaticResource Vis}}">
@@ -433,6 +473,10 @@
         </Border>
         <WrapPanel Margin="0,0,0,9">
          <Button Content="Abrir imagem" Visibility="{Binding NeedsSource,Converter={StaticResource Vis}}" Style="{StaticResource PrimaryButton}" Command="{Binding OpenCommand}" Margin="0,0,8,0"/>
+         <Button Content="{Binding PromotionsButton}" Style="{StaticResource Small}" Command="{Binding TogglePromotionsCommand}" Margin="0,0,8,0" Tag="{x:Static local:Guide.Promotions}" MouseEnter="Inspect" GotKeyboardFocus="Inspect"/>
+         <Button Content="Selecionar promoções" Command="{Binding SelectPromotionsCommand}" Visibility="{Binding ShowPromotions,Converter={StaticResource Vis}}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" ToolTip="Marcar WhatsApp, Adobe Express, LinkedIn, Spotify e reduzir sugestões. Confira o plano antes de aceitar."/>
+         <Button Content="Marcar filtrados" Command="{Binding SelectFilteredAppsCommand}" CommandParameter="select" Visibility="{Binding ShowAppSelection,Converter={StaticResource Vis}}" Style="{StaticResource Small}" Margin="0,0,8,0"/>
+         <Button Content="Desmarcar filtrados" Command="{Binding SelectFilteredAppsCommand}" CommandParameter="clear" Visibility="{Binding ShowAppSelection,Converter={StaticResource Vis}}" Style="{StaticResource Link}" Margin="0,0,8,0"/>
          <Button Content="Ler recursos e pacotes" Visibility="{Binding HasSource,Converter={StaticResource Vis}}" Style="{StaticResource Small}" Command="{Binding InspectCommand}" IsEnabled="{Binding HasSource}"/>
          <Button Content="{Binding CatalogButton}" Margin="8,0,0,0" Style="{StaticResource Link}" Command="{Binding ToggleCatalogCommand}"/>
          <Button Content="Fonte FoD / SxS" Visibility="{Binding ShowAdvanced,Converter={StaticResource Vis}}" Style="{StaticResource Small}" MouseEnter="PayloadHelp" GotKeyboardFocus="PayloadHelp" Margin="8,0,0,0" ToolTip="Selecione uma pasta de arquivos de recursos ou clique de novo para retirar." Command="{Binding PayloadCommand}"/>

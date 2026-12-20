@@ -4,13 +4,20 @@ O inspetor apresenta o valor de destino. Um item marcado pode coincidir com o va
 
 ## Versão e inventário da imagem
 
-As 233 fichas abrangem 71 famílias Appx, 22 recursos opcionais, 28 recursos sob demanda, 6 pacotes de manutenção do Windows, 26 serviços e 80 ajustes de privacidade, interface, desempenho e atualização. A disponibilidade de cada item depende da imagem escolhida.
+As 260 fichas abrangem 96 famílias Appx, 22 recursos opcionais, 28 recursos sob demanda, 6 pacotes de manutenção do Windows, 26 serviços e 82 ajustes de privacidade, interface, desempenho e atualização. A disponibilidade de cada item depende da imagem escolhida.
 
 `SupportedOS` indica a família de destino. `Win10` inclui o Windows 10 22H2 (19045). `Win11` inclui as versões recentes e `Win11_24H2_Plus` começa na 24H2 (26100), incluindo a 25H2 (26200). Confira a [compilação do Windows 11](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information), a edição e, quando houver, o limite superior `LastBuild`. O [WordPad](https://learn.microsoft.com/en-us/windows/whats-new/deprecated-features-resources#wordpad), por exemplo, foi removido na 24H2. A Assistência Rápida legada e o aplicativo distribuído pela Store têm identidades diferentes.
 
 - **Appx**. Remover o provisionamento impede a instalação automática do pacote em novos perfis. Contas existentes podem manter o aplicativo. A Microsoft [não dá suporte à remoção da Store](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/cannot-remove-uninstall-or-reinstall-microsoft-store-app).
 - **Recursos e pacotes**. `FeatureName` identifica um recurso opcional, `CapabilityName` identifica uma funcionalidade sob demanda (FoD) e `PackageName` identifica um pacote de manutenção (CBS) no inventário de pacotes. O [DISM usa operações distintas](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-operating-system-package-servicing-command-line-options?view=windows-11) para recursos e pacotes. Verifique dependências, idioma e disponibilidade da mídia de origem antes da remoção.
 - **Correspondência**. Os padrões `_*` e `~*` ajudam a localizar a ficha. Os marcadores `{idioma}` e `{revisao}` representam o idioma do recurso e a revisão numérica da pilha de manutenção. O comando exige a identidade completa do inventário. Nenhum marcador entra no comando DISM.
+
+## Menu Iniciar e aplicativos posteriores à instalação
+
+- A política [Configure Start Pins](https://learn.microsoft.com/windows/configuration/start/layout) recebe um caminho para o JSON na configuração via GPO. O arquivo contém `applyOnce` e `pinnedList`. A política e a aplicação única exigem uma edição compatível do Windows 11 24H2 com KB5062660 ou posterior. As entradas de Registro seguem o modelo `StartMenu.admx`, com `ConfigureStartPins` como DWORD e `ConfigureStartPinsJSON` como cadeia expansível.
+- [AllowWindowsConsumerFeatures](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-experience#allowwindowsconsumerfeatures) tem suporte restrito por edição. As preferências do ContentDeliveryManager são complementares e o efeito precisa ser verificado na build de destino.
+- [RunOnce](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys) solicita execução única por conta. [Get-AppxPackage](https://learn.microsoft.com/powershell/module/appx/get-appxpackage) consulta os pacotes do usuário e [Remove-AppxPackage](https://learn.microsoft.com/powershell/module/appx/remove-appxpackage) solicita sua remoção nessa conta. Uma política de execução pode impedir a limpeza.
+- Os nomes da Store são referências de busca. O WinForge confere a identidade real da edição para a operação offline. Para programas de desktop, o leitor consulta registros de desinstalação no [formato REGF](https://github.com/libyal/libregf/tree/main/documentation) em modo de leitura.
 
 ## Termos do Registro
 

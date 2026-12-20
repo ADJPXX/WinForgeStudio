@@ -88,10 +88,12 @@ public sealed partial class MediaEngine
     }
 
     /// <summary>A sessão deve liberar primeiro todas as hives da área de trabalho.</summary>
-    public Task RecoverAsync(string workspace, CancellationToken ct)
+    public Task RecoverAsync(string workspace, CancellationToken ct) => RecoverAsync(workspace, ct, true);
+
+    internal Task RecoverAsync(string workspace, CancellationToken ct, bool allowGlobalCleanup)
     {
         ct.ThrowIfCancellationRequested();
         RequireAdmin();
-        return WithMountProcessesAsync(manager => manager.RecoverAsync(Normalize(workspace), ct));
+        return WithMountProcessesAsync(manager => manager.RecoverAsync(Normalize(workspace), ct, allowGlobalCleanup));
     }
 }

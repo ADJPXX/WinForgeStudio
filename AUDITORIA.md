@@ -85,7 +85,7 @@ Os streams de extração, cópia, hash e provisionamento têm escopos de descart
 
 ## Testes e limites
 
-A revisão mais recente adicionou **64 casos xUnit** aos 792 anteriores. Os **856 testes** passaram no VSTest com .NET 10.0.15 e no xUnit com .NET 8.0.34 x64. O [relatório de validação](VALIDACAO.md) discrimina as contagens e diferencia esses testes dos ensaios anteriores com Windows real. Para reproduzir a suíte com o runtime disponível, execute `.\build.ps1` na raiz da solução.
+A revisão de confiabilidade adicionou **64 casos xUnit** aos 792 anteriores. Os **856 testes** passaram no VSTest com .NET 10.0.15 e no xUnit com .NET 8.0.34 x64. A ampliação posterior do inventário e das opções do primeiro acesso foi validada separadamente. O [relatório de validação](VALIDACAO.md) discrimina as contagens e diferencia esses testes dos ensaios anteriores com Windows real. Para reproduzir a suíte com o runtime disponível, execute `.\build.ps1` na raiz da solução.
 
 | Arquivo | Evidência |
 | --- | --- |

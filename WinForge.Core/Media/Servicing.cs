@@ -136,16 +136,20 @@ public sealed partial class MediaEngine
         return await session.RunAsync(() => ReadInventoryAsync(session, mount, queries, ct), ct).ConfigureAwait(false);
     }
 
-    public async Task<ImageAppInventory> AppsAsync(string mount, CancellationToken ct)
+    public Task<ImageAppInventory> AppsAsync(string mount, CancellationToken ct) => AppsAsync(mount, ct, null);
+
+    internal async Task<ImageAppInventory> AppsAsync(string mount, CancellationToken ct, AutomaticRecovery? recovery)
     {
         var session = RequireSession(mount);
         return await session.RunAsync(async () =>
         {
             var (_, query, title) = QueriesFor(["Appx"]).Single();
+            Task<string> List(CancellationToken token) => ListAsync(mount, title, query, token);
             var inventory = await ImageAppInventory.InspectAsync(mount,
-                token => ListAsync(mount, title, query, token), ct).ConfigureAwait(false);
+                token => recovery == null ? List(token) : recovery.AppxQueryAsync(List, token), ct).ConfigureAwait(false);
             Report(title, $"{inventory.Apps.Count} provisionados, {inventory.OneDriveInstallers.Count} " +
-                $"instaladores do OneDrive e {inventory.StagedApps.Count} aplicativos identificados por manifesto.", 100);
+                $"instaladores do OneDrive, {inventory.StagedApps.Count} em WindowsApps, " +
+                $"{inventory.SystemApps.Count} em SystemApps e {inventory.DesktopApps.Count} registros de programas de desktop.", 100);
             return inventory;
         }, ct).ConfigureAwait(false);
     }

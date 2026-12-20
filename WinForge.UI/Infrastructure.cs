@@ -143,6 +143,9 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
 public sealed partial class StudioViewModel
 {
     private readonly SemaphoreSlim operation = new(1, 1);
+    private readonly IRecoveryPreferences recoveryPreferences;
+    public bool AutomaticRecoveryEnabled => session.Recovery.Enabled;
+    public string RecoveryState => AutomaticRecoveryEnabled ? "Ativada" : "Desativada";
     private CancellationTokenSource? active;
     private Task? shutdown;
     private volatile bool closing;
@@ -160,15 +163,51 @@ public sealed partial class StudioViewModel
         OpenCommand.NotifyCanExecuteChanged();
         InspectCommand.NotifyCanExecuteChanged();
         ScanAppsCommand.NotifyCanExecuteChanged();
+        SelectPromotionsCommand.NotifyCanExecuteChanged();
+        SelectFilteredAppsCommand.NotifyCanExecuteChanged();
         GenerateCommand.NotifyCanExecuteChanged();
         LocalCommand.NotifyCanExecuteChanged();
         LoadProfileCommand.NotifyCanExecuteChanged();
         SaveProfileCommand.NotifyCanExecuteChanged();
         SaveLogCommand.NotifyCanExecuteChanged();
         RecoverOrphansCommand.NotifyCanExecuteChanged();
+        ToggleRecoveryCommand.NotifyCanExecuteChanged();
     }
 
-    public Task InitializeAsync() => RunAsync("Verificando sessões", token => Task.Run(() => session.InitializeAsync(token), token));
+    private void ApplyRecoveryPreference(bool enabled)
+    {
+        session.Recovery.Enabled = enabled;
+        OnPropertyChanged(nameof(AutomaticRecoveryEnabled));
+        OnPropertyChanged(nameof(RecoveryState));
+        Log.Report(new("Recuperação automática", RecoveryState));
+    }
+
+    public Task InitializeAsync() => RunAsync("Verificando sessões", async token =>
+    {
+        try { ApplyRecoveryPreference(await Task.Run(recoveryPreferences.Load, token)); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            ApplyRecoveryPreference(false);
+            Log.RecordError(ex);
+            Log.Report(new("Aviso", "Preferência de recuperação indisponível. " + ex.Message));
+            Log.Expanded = true;
+        }
+        await Task.Run(() => session.InitializeAsync(token), token);
+    });
+
+    [RelayCommand(CanExecute = nameof(Idle))]
+    private Task ToggleRecoveryAsync()
+    {
+        if (!Idle) return Task.CompletedTask;
+        Inspector = Guide.AutoRecovery;
+        bool next = !AutomaticRecoveryEnabled;
+        return RunAsync("Salvar preferência de recuperação", async token =>
+        {
+            token.ThrowIfCancellationRequested();
+            await recoveryPreferences.SaveAsync(next);
+            ApplyRecoveryPreference(next);
+        });
+    }
 
     [RelayCommand(CanExecute = nameof(Idle))]
     private Task RecoverOrphansAsync()
@@ -184,7 +223,8 @@ public sealed partial class StudioViewModel
     {
         if (!Idle || dialogs.Save("Log UTF-8|*.log", "WinForge.log") is not string path) return;
         var lines = Log.Snapshot();
-        await RunAsync("Exportar log", ct => Task.Run(() => UserFiles.ExportLogAsync(path, lines, ct), ct));
+        await RunAsync("Exportar log", ct => Task.Run(() =>
+            session.Recovery.FileAsync(() => UserFiles.ExportLogAsync(path, lines, ct), ct), ct));
     }
 
     internal async Task RunAsync(string title, Func<CancellationToken, Task> work)
@@ -206,7 +246,7 @@ public sealed partial class StudioViewModel
             }
             catch (OperationCanceledException) when (source.IsCancellationRequested)
             {
-                Log.Report(new("Cancelado", "Operação interrompida. Etapas de liberação concluídas.", 0));
+                Log.Report(new("Cancelado", "Operação interrompida. Consulte o log se houver pendências de liberação.", 0));
             }
             catch (Exception ex)
             {

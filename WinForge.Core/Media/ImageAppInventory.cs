@@ -1,9 +1,9 @@
+using System.Text.RegularExpressions;
 using System.Xml;
-using WinForge.KnowledgeBase;
 
 namespace WinForge.Core;
 
-internal sealed class AppxQueryException(string message) : InvalidOperationException(message);
+internal sealed class AppxQueryException(string message, int exitCode = -1) : DismFailure(message, exitCode);
 
 /// <summary>Apps contém apenas as identidades retornadas pelo DISM na edição montada.
 /// Arquivos encontrados separadamente não dão autorização para remover um pacote.</summary>
@@ -11,6 +11,8 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
     IReadOnlyList<string> OneDriveInstallers, string? Warning = null)
 {
     public IReadOnlyList<string> StagedApps { get; init; } = [];
+    public IReadOnlyList<string> SystemApps { get; init; } = [];
+    public IReadOnlyList<DesktopApp> DesktopApps { get; init; } = [];
 
     // Somente na inspeção descartável. Um código de saída do DISM não impede examinar
     // arquivos. Cancelamentos, falhas de processos e erros de montagem continuam fatais.
@@ -48,58 +50,95 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
             }
         }
 
-        List<string> staged = [];
-        try
-        {
-            FindManifests(mount, apps, staged, warnings, ct);
-        }
-        catch (DirectoryNotFoundException) { /* A edição pode não conter WindowsApps. */ }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            warnings.Add($"Não foi possível consultar a pasta WindowsApps da imagem. {ex.Message}");
-        }
+        var manifests = ReadManifests(mount, apps, warnings, ct);
+        var desktop = DesktopInventory.Read(mount, warnings, ct);
         ct.ThrowIfCancellationRequested();
-        return new(apps, installers, warnings.Count == 0 ? null : string.Join(" ", warnings))
+        return manifests with
         {
-            StagedApps = staged
+            OneDriveInstallers = installers,
+            Warning = warnings.Count == 0 ? null : string.Join(" ", warnings),
+            DesktopApps = desktop
         };
     }
 
-    private static void FindManifests(string mount, Component[] apps, List<string> staged,
+    internal static ImageAppInventory ReadManifests(string mount, IReadOnlyList<Component> apps,
         List<string> warnings, CancellationToken ct)
     {
-        const string relative = @"Program Files\WindowsApps";
-        var root = OfflineRegistry.VerifiedPath(mount, relative);
-        var candidates = Catalog.Packages.Where(p => p.Kind == "Appx").Select(p => p.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var app in apps) candidates.Remove(app.Name.Split('_', 2)[0]);
-        if (candidates.Count == 0) return;
+        // Um bundle neutro pode ter arquivos por arquitetura. Deduplicar por família e publicador.
+        var seen = apps.Select(a => Family(a.Name.Split('_'))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var system = FindManifests(mount, true, seen, warnings, ct);
+        var staged = FindManifests(mount, false, seen, warnings, ct);
+        return new(apps, []) { StagedApps = staged, SystemApps = system };
+    }
 
-        // Uma única passagem no primeiro nível. Ignorar pacotes de recursos, pastas fora do
-        // catálogo e identidades já provisionadas, sem alterar ACLs ou seguir pontos de junção.
+    private static readonly Regex SystemFolder = new(
+        @"\A[A-Za-z0-9][A-Za-z0-9.-]{2,49}(?:_[A-Za-z0-9]{13})?\z", RegexOptions.CultureInvariant);
+
+    private static string Family(string[] parts) =>
+        parts.Length == 1 ? parts[0] : $"{parts[0]}_{parts[^1]}";
+
+    private static List<string> FindManifests(string mount, bool system, HashSet<string> seen,
+        List<string> warnings, CancellationToken ct)
+    {
+        string relative = system ? @"Windows\SystemApps" : @"Program Files\WindowsApps";
+        List<string> detected = [];
         int skipped = 0;
-        foreach (string folder in Directory.EnumerateDirectories(root))
+        try
         {
             ct.ThrowIfCancellationRequested();
-            string id = Path.GetFileName(folder);
-            int separator = id.IndexOf('_');
-            if (separator < 1 || !candidates.Contains(id[..separator]) || !DismCommands.IsAppxId(id)) continue;
-            string[] parts = id.Split('_');
-            if (parts[3].Length != 0) continue;
-            try
+            var root = OfflineRegistry.VerifiedPath(mount, relative);
+            // Só consultar o primeiro nível. O catálogo enriquece o resultado na UI,
+            // mas nunca limita quais identidades uma imagem personalizada pode conter.
+            foreach (string folder in Directory.EnumerateDirectories(root))
             {
-                var file = OfflineRegistry.VerifiedPath(mount, $@"{relative}\{id}\AppxManifest.xml");
-                if (!MatchesManifest(file, parts, ct)) continue;
-                staged.Add(id);
-                candidates.Remove(parts[0]);
-                if (candidates.Count == 0) break;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
-            {
-                skipped++;
+                ct.ThrowIfCancellationRequested();
+                string id = Path.GetFileName(folder);
+                if (!(system && SystemFolder.IsMatch(id)) && !DismCommands.IsAppxId(id)) continue;
+                string[] parts = id.Split('_');
+                if (parts.Length == 5 && parts[3].Length != 0) continue;
+                if (system && parts[0].Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase))
+                    parts[0] = "Microsoft.Windows.ShellExperienceHost";
+                string family = Family(parts);
+                if (seen.Contains(family) || seen.Contains(parts[0]) ||
+                    (parts.Length == 1 && seen.Any(f => f.StartsWith(family + "_", StringComparison.OrdinalIgnoreCase))))
+                    continue;
+                try
+                {
+                    var file = OfflineRegistry.VerifiedPath(mount, $@"{relative}\{id}\AppxManifest.xml");
+                    if (!MatchesManifest(file, parts, ct)) continue;
+                    detected.Add(id);
+                    seen.Add(family);
+                }
+                catch (FileNotFoundException) when (system) { /* Nem toda pasta do sistema é um pacote. */ }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
+                {
+                    skipped++;
+                }
             }
         }
-        if (skipped != 0) warnings.Add($"Não foi possível verificar {skipped} manifesto(s) em WindowsApps.");
+        catch (DirectoryNotFoundException) { /* A edição pode não ter esta pasta. */ }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            warnings.Add($"Não foi possível consultar a pasta {relative} da imagem. {ex.Message}");
+        }
+        if (skipped != 0) warnings.Add($"Não foi possível verificar {skipped} manifesto(s) em {relative}.");
+        return detected;
+    }
+
+    private static bool MatchesIdentity(XmlReader reader, string[] parts)
+    {
+        if (!parts[0].Equals(reader.GetAttribute("Name"), StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(reader.GetAttribute("ResourceId"))) return false;
+        string? version = reader.GetAttribute("Version");
+        string architecture = reader.GetAttribute("ProcessorArchitecture") ?? "neutral";
+        if (parts.Length == 5)
+            return parts[1] == version && parts[2].Equals(architecture, StringComparison.OrdinalIgnoreCase);
+
+        // SystemApps normalmente usa somente Nome_Publicador, sem versão na pasta.
+        return Version.TryParse(version, out var v) && v.Revision >= 0 &&
+            v.Major <= ushort.MaxValue && v.Minor <= ushort.MaxValue &&
+            v.Build <= ushort.MaxValue && v.Revision <= ushort.MaxValue &&
+            architecture.ToLowerInvariant() is "x86" or "x64" or "arm" or "arm64" or "x86a64" or "neutral";
     }
 
     private static bool MatchesManifest(string file, string[] parts, CancellationToken ct)
@@ -116,20 +155,22 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
         if (ns is not ("http://schemas.microsoft.com/appx/manifest/foundation/windows10"
             or "http://schemas.microsoft.com/appx/2010/manifest" or "http://schemas.microsoft.com/appx/2013/manifest"))
             return false;
-        bool identity = false, application = false, inApplications = false;
+        bool identity = false, application = false, inApplications = false, inProperties = false;
         while (reader.Read())
         {
             ct.ThrowIfCancellationRequested();
             if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Element or XmlNodeType.EndElement)
-                inApplications = reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == ns &&
-                    reader.LocalName == "Applications" && !reader.IsEmptyElement;
+            {
+                bool opening = reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == ns && !reader.IsEmptyElement;
+                inApplications = opening && reader.LocalName == "Applications";
+                inProperties = opening && reader.LocalName == "Properties";
+            }
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != ns) continue;
+            if (inProperties && reader.Depth == 2 && reader.LocalName is ("Framework" or "ResourcePackage") &&
+                reader.ReadString().Trim().ToLowerInvariant() is ("true" or "1")) return false;
             if (reader.Depth == 1 && reader.LocalName == "Identity")
             {
-                if (identity || !parts[0].Equals(reader.GetAttribute("Name"), StringComparison.OrdinalIgnoreCase)
-                    || parts[1] != reader.GetAttribute("Version")
-                    || !parts[2].Equals(reader.GetAttribute("ProcessorArchitecture") ?? "neutral", StringComparison.OrdinalIgnoreCase)
-                    || !string.IsNullOrEmpty(reader.GetAttribute("ResourceId"))) return false;
+                if (identity || !MatchesIdentity(reader, parts)) return false;
                 identity = true;
             }
             if (inApplications && reader.Depth == 2 && reader.LocalName == "Application" &&

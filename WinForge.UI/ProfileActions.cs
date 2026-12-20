@@ -14,6 +14,8 @@ public sealed partial class StudioViewModel
             c => ((TweakDefinition)c.Item).Id, c => c.IsService ? c.Mode + 2 : 0),
         Components = Components.Where(c => c.Selected && c.Available).Select(c => (Component)c.Item)
             .Select(p => new ComponentChange(p.Kind, p.Name, !p.Active)).ToList(),
+        FirstSignInApps = firstSignIn.Where(c => c.Selected).Select(c => ((PackageDefinition)c.Item).Id).ToList(),
+        FirstSignInFamilies = observedExclusions.Where(c => c.Selected).Select(c => (string)c.Item).ToList(),
         Apps = Queue.Select(q => new AppReference(q.App.Source, q.App.Sha256, q.Arguments)).ToList(),
         Drivers = Integrations.Where(i => i.Driver).Select(i => new DriverFolder(i.Path, i.ToBoot, i.ToInstall)).ToList(),
         Updates = Integrations.Where(i => !i.Driver).Select(i => i.Path).ToList(),
@@ -27,7 +29,7 @@ public sealed partial class StudioViewModel
         await RunAsync("Salvar perfil", async token =>
         {
             var profile = Snapshot();
-            await Task.Run(() => profile.SaveAsync(path, token), token);
+            await Task.Run(() => session.Recovery.FileAsync(() => profile.SaveAsync(path, token), token), token);
             Log.Report(new("Perfil salvo", path, 100));
             if (!closing) dialogs.Info("Perfil salvo em\n" + path +
                 "\n\nGuarde uma cópia fora do disco que será formatado. O JSON guarda referências aos arquivos locais. " +
@@ -43,15 +45,16 @@ public sealed partial class StudioViewModel
             "Continue apenas se confiar na origem do JSON. Deseja conferir e restaurar as escolhas?")) return;
         await RunAsync("Leitura do perfil", async ct =>
         {
-            var profile = await Task.Run(() => StudioProfile.LoadAsync(path, ct), ct);
-            Log.Report(new("Perfil lido", $"{profile.Tweaks.Count} ajustes e serviços, {profile.Components.Count} componentes."));
+            var profile = await Task.Run(() => session.Recovery.FileAsync(() => StudioProfile.LoadAsync(path, ct), ct), ct);
+            Log.Report(new("Perfil lido", $"{profile.Tweaks.Count} ajustes e serviços, {profile.Components.Count} componentes e {profile.FirstSignInApps.Count + profile.FirstSignInFamilies.Count} apps do primeiro acesso."));
             ct.ThrowIfCancellationRequested();
             if (profile.MigratedDiagnostics && !dialogs.Confirm(
                 "O perfil antigo usava o nível 1 de diagnóstico. O ajuste atual solicita o nível 0 nas edições que o aceitam. Deseja importar com esse ajuste?"))
                 profile.Tweaks.Remove(Catalog.CanonicalId("diagnostics"));
             var queue = await Task.Run(() => profile.MatchAppsAsync(ct), ct);
             ct.ThrowIfCancellationRequested();
-            if (Primary == null && (profile.Image != null || profile.Components.Count != 0))
+            bool needsInventory = profile.Components.Count != 0 || profile.FirstSignInFamilies.Count != 0;
+            if (Primary == null && (profile.Image != null || needsInventory))
             {
                 if (dialogs.Open(ImageFilter).FirstOrDefault() is not string image) return;
                 await OpenImageAsync(image, ct);
@@ -68,8 +71,11 @@ public sealed partial class StudioViewModel
             // A prévia da edição de destino é independente da seleção atual até a confirmação.
             var scan = target == Primary ? inventory : null;
             bool advanced = profile.Components.Any(c => c.Kind != "Appx");
-            if (profile.Components.Count > 0 && target != null && (scan == null || (advanced && scan.Other == null)))
+            if (needsInventory && target != null && (scan == null || (advanced && scan.Other == null)))
                 scan = await ScanAsync(target, advanced, ct);
+            var availableFamilies = scan == null ? [] : AppExclusions.ObservedFamilies(scan.Apps);
+            foreach (var missing in profile.FirstSignInFamilies.Except(availableFamilies, StringComparer.OrdinalIgnoreCase))
+                warnings.Add("Família de aplicativo não localizada e ignorada no primeiro acesso. " + missing);
             var plan = profile.MatchComponents(scan?.Components ?? [], target == Primary && Unlock.Selected);
             warnings.AddRange(plan.Warnings);
             warnings.AddRange(queue.Warnings);
@@ -119,6 +125,10 @@ public sealed partial class StudioViewModel
                     row.Mode = mode > 0 ? mode - 2 : 2;
                 }
                 foreach (var row in Components) row.Selected = row.Available && selected.Contains((Component)row.Item);
+                var excluded = profile.FirstSignInApps.ToHashSet(StringComparer.Ordinal);
+                foreach (var row in firstSignIn) row.Selected = excluded.Contains(((PackageDefinition)row.Item).Id);
+                var families = profile.FirstSignInFamilies.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var row in observedExclusions) row.Selected = families.Contains((string)row.Item);
                 SetOptions(profile.Setup);
                 Queue.Clear();
                 foreach (var app in queue.Apps) Enqueue(app);
