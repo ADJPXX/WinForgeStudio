@@ -15,7 +15,7 @@ public sealed partial class StudioViewModel : ObservableObject
     public Section[] Nav { get; } =
     [
         new("Imagem", "disc", "Escolha a origem e as edições que entram na sua mídia."),
-        new("Apps da ISO", "grid", "Marque os aplicativos que deseja remover da edição principal."),
+        new("Apps da ISO", "grid", "Confira a origem de cada aplicativo antes de marcar a remoção."),
         new("Ajustes", "sliders", "Defina preferências da máquina e dos novos usuários."),
         new("Serviços", "services", "Marque os serviços que receberão um novo tipo de inicialização."),
         new("Programas", "box", "Incorpore instaladores e defina a sequência de execução."),
@@ -29,16 +29,19 @@ public sealed partial class StudioViewModel : ObservableObject
     public List<Choice> Components { get; } = [];
     public List<ProfileRow> Presets { get; }
     public List<AppRow> SoftwareCatalog { get; } = Provision.Catalog.Select(a => new AppRow(a)).ToList();
-    public ObservableCollection<QueueRow> Queue { get; } = [];
-    public ObservableCollection<Integration> Integrations { get; } = [];
+    private readonly BatchCollection<QueueRow> programRows = [];
+    private readonly BatchCollection<Integration> integrationRows = [];
+    public ObservableCollection<QueueRow> Queue => programRows;
+    public ObservableCollection<Integration> Integrations => integrationRows;
     private SetupOptions setup = new();
     private List<Field> fields = [];
     public IEnumerable<Field> Options => fields.Where(f => !f.Help.Category.StartsWith("Programas"));
     public IEnumerable<Field> AppOptions => fields.Except(Options);
     public string[] Risks { get; } = ["Todos os riscos", "Seguro", "Moderado", "Avançado"];
     public string[] Categories { get; }
-    public string[] Kinds { get; } = ["Aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema",
-        "Todos os tipos", "Só no catálogo", "Iniciar e promoções", "Apps removíveis", "Apps do sistema", "Programas Win32"];
+    public string[] Kinds { get; } = ["Todos os aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema",
+        "Imagem e recursos", "Só no catálogo", "Iniciar e promoções", "Apps removíveis", "Apps do sistema", "Programas Win32",
+        "Só na imagem", "Atalhos e fixados", "Windows instalado"];
     public Choice Compression { get; }
     public Choice Prompt { get; }
     public Choice Unlock { get; }
@@ -97,6 +100,7 @@ public sealed partial class StudioViewModel : ObservableObject
         appSettings = new[] { "ui-minimal-start-pins", "priv-reduce-promoted-apps", "priv-disable-consumer-experiences" }
             .Select(id => Tweaks.Single(c => c.Help.Id == id)).ToArray();
         firstSignIn = AppExclusions.Options.Select(NewExclusion).ToArray();
+        firstSignInById = firstSignIn.ToDictionary(row => ((PackageDefinition)row.Item).Id);
         references = Catalog.Packages.Select(p => new Choice(p, p.ReferenceHelp, p.Kind,
             $"Referência • {p.Subcategory} • sem detecção confirmada", Changed) { Available = false }).ToArray();
         Services = Catalog.Tweaks.Where(t => t.Service != null).Select(Make).ToList();
@@ -158,9 +162,15 @@ public sealed partial class StudioViewModel : ObservableObject
     partial void OnCategoryIndexChanged(int value) => OnPropertyChanged(nameof(TweakList));
     partial void OnKindIndexChanged(int value)
     {
+        filteredComponents = null;
         OnPropertyChanged(nameof(ComponentList));
         NotifyInventory();
-        if (value == Promotions) Inspector = Guide.Promotions;
+        if (value == InstalledWindows)
+        {
+            RiskIndex = 0;
+            Inspector = InstalledGuide;
+        }
+        else Inspector = value == Promotions ? Guide.Promotions : Guide.Inventory;
         EnsureAppsVisible();
     }
     partial void OnPrimaryChanged(EditionRow? value)
@@ -204,6 +214,7 @@ public sealed partial class StudioViewModel : ObservableObject
 
     private void Filter()
     {
+        filteredComponents = null;
         results = null;
         OnPropertyChanged(nameof(ListMessage));
         foreach (string prop in new[] { nameof(TweakList), nameof(ServiceList), nameof(ComponentList), nameof(Results) })
@@ -219,6 +230,8 @@ public sealed partial class StudioViewModel : ObservableObject
     {
         List<ResultRow> rows = [];
         void Add(Help help, int page) => rows.Add(new(help, page, Nav[page].Name));
+        foreach (var row in profileApps.Where(c => !selected || c.Selected))
+            rows.Add(new(row.Help, 1, "Do JSON • remoção a conferir na imagem"));
         foreach (var entry in Components.Concat(Tweaks).Concat(Services).Where(c => !selected || c.Selected))
         {
             if (appSettings.Contains(entry)) rows.Add(new(entry.Help, 1, "Iniciar e promoções"));
@@ -241,6 +254,7 @@ public sealed partial class StudioViewModel : ObservableObject
         if (!selected)
         {
             foreach (var row in staged) rows.Add(new(row.Help, 1, row.Hint));
+            foreach (var row in installedRows) rows.Add(new(row.Help, 1, row.Hint));
             foreach (var row in Unconfirmed()) rows.Add(new(row.Help, 1, row.Hint));
             foreach (var app in SoftwareCatalog) Add(app.Help, 4);
             foreach (var preset in Presets) Add(preset.Help, 7);
@@ -253,6 +267,8 @@ public sealed partial class StudioViewModel : ObservableObject
 
     private List<ResultRow>? review;
     public List<ResultRow> Review => review ??= All(true);
+    // Cabeçalho e alterações rolam juntos. O painel virtualizado só materializa o que está à vista.
+    public object[] ReviewItems => [this, .. Review];
     public string CountText => Review.Count == 1 ? "1 alteração" : $"{Review.Count} alterações";
     public string Summary => Primary == null ? "Abra uma imagem para habilitar a exportação." :
         $"{Primary.Label}   •   {Editions.Count(e => e.Keep)} edição(ões) na saída\n" +
@@ -300,8 +316,8 @@ public sealed partial class StudioViewModel : ObservableObject
         review = null;
         if (batch) return;
         foreach (string name in new[] { nameof(HasSource), nameof(NeedsSource), nameof(IsStart), nameof(HasIso), nameof(FileLabel), nameof(SourceTitle),
-            nameof(SourceInfo), nameof(SourceButton), nameof(ShowInventoryList), nameof(ShowInventoryStart),
-            nameof(Review), nameof(CountText), nameof(Summary),
+            nameof(SourceInfo), nameof(SourceButton),
+            nameof(Review), nameof(ReviewItems), nameof(CountText), nameof(Summary), nameof(HasPendingRemovals), nameof(PendingNotice),
             nameof(HasQueue), nameof(HasIntegrations), nameof(Xml),
             nameof(Results) }) OnPropertyChanged(name);
     }
@@ -321,7 +337,8 @@ public sealed partial class StudioViewModel : ObservableObject
     {
         Query = "";
         RiskIndex = CategoryIndex = 0;
-        KindIndex = SignInChoices.Concat(appSettings).Any(c => c.Help == result.Help) ? Promotions :
+        KindIndex = installedRows.Any(c => ReferenceEquals(c.Help, result.Help)) ? InstalledWindows :
+            SignInChoices.Concat(appSettings).Any(c => c.Help == result.Help) ? Promotions :
             references.Any(c => c.Help == result.Help) ? 5 :
             Components.Any(c => c.Help == result.Help && c.Group != "Appx") ? 4 : 0;
         AppFilter = "";

@@ -10,6 +10,7 @@ public record DriverFolder(string Path, bool Boot, bool Install);
 public sealed partial class StudioProfile
 {
     private const int MaxBytes = 4_000_000;
+    private static readonly char[] InvalidPathChars = [.. Path.GetInvalidPathChars(), '?', '*'];
     public int Version { get; init; } = 2;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProfileImage? Image { get; init; }
@@ -46,6 +47,10 @@ public sealed partial class StudioProfile
         if (json.Length > MaxBytes || System.Text.Encoding.UTF8.GetByteCount(json) > MaxBytes)
             throw new InvalidDataException("Perfil muito grande.");
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = Json.MaxDepth });
+        if (document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("Format", out var format) && format.ValueKind == JsonValueKind.String &&
+            format.ValueEquals(InstalledAppReport.CurrentFormat))
+            throw new InvalidDataException("Este JSON é um relatório de aplicativos. Use Apps da ISO → Windows instalado → Abrir relatório.");
         RequireUniqueProperties(document.RootElement);
         var result = document.RootElement.Deserialize<StudioProfile>(Json) ?? throw new InvalidDataException("Perfil vazio.");
         var resolved = result.Resolve();
@@ -78,12 +83,12 @@ public sealed partial class StudioProfile
     public TweakDefinition[] Resolve()
     {
         if (Version is not (1 or 2) || Version == 1 && Image != null ||
-            Setup is null || Tweaks is null || Components is null || Apps is null ||
-            Drivers is null || Updates is null || Apps.Count > 250 || Drivers.Count > 100 ||
+            Setup is null || Tweaks is null || Components is null ||
+            Drivers is null || Updates is null || Drivers.Count > 100 ||
             Tweaks.Count > Catalog.Tweaks.Count ||
             FeatureSource is not null && !LocalPath(FeatureSource) ||
             typeof(SetupOptions).GetProperties().Any(p => p.PropertyType == typeof(string) && p.GetValue(Setup) is null) ||
-            Apps.Any(a => a == null || string.IsNullOrEmpty(a.Source) || a.Arguments is null || a.Sha256 is null) ||
+            InvalidApps(Apps) ||
             Components.Any(c => c == null || string.IsNullOrWhiteSpace(c.Name) ||
                 c.Kind is not ("Feature" or "Capability" or "Appx" or "Package")) ||
             Components.DistinctBy(c => c.Kind + ":" + c.Name, StringComparer.OrdinalIgnoreCase).Count() != Components.Count ||
@@ -105,9 +110,12 @@ public sealed partial class StudioProfile
         }).ToArray();
     }
 
+    private static bool InvalidApps(List<AppReference>? apps) => apps is null || apps.Count > 250 ||
+        apps.Any(a => a == null || string.IsNullOrWhiteSpace(a.Source) || a.Arguments is null || a.Sha256 is null);
+
     private static bool LocalPath(string? path) => !string.IsNullOrWhiteSpace(path) &&
-        Path.IsPathFullyQualified(path) && path[1] == ':' && !path[2..].Contains(':') &&
-        path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && path.IndexOfAny(['?', '*']) < 0;
+        Path.IsPathFullyQualified(path) && path[1] == ':' && !path.AsSpan(2).Contains(':') &&
+        path.IndexOfAny(InvalidPathChars) < 0;
 
     private static string ProfilePath(string path)
     {
@@ -148,36 +156,47 @@ public sealed partial class StudioProfile
         return (apps, warnings.ToArray());
     }
 
+    private static async Task<Software?> ReadInstallerAsync(string path, List<string>? warnings, CancellationToken ct)
+    {
+        if (warnings == null) return await Provision.LocalAsync(path, ct).ConfigureAwait(false);
+        try
+        {
+            var app = await Provision.ReadLocalAsync(path, importing: true, ct).ConfigureAwait(false);
+            if (app == null) warnings.Add($"Instalador vazio ignorado. Adicione uma cópia válida de {path}.");
+            return app;
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException or DriveNotFoundException)
+        {
+            warnings.Add($"Instalador ausente ignorado. Localize e adicione novamente {path}.");
+            return null;
+        }
+    }
+
     private async Task<Software[]> ResolveAppsAsync(CancellationToken ct, List<string>? warnings)
     {
         ct.ThrowIfCancellationRequested();
-        var queue = new List<Software>();
-        foreach (var reference in Apps)
+        if (InvalidApps(Apps)) throw new InvalidDataException("Fila de programas inválida.");
+        if (Apps.Count == 0) return [];
+        var references = Apps.ToArray();
+        var queue = new List<Software>(references.Length);
+        // Somente nesta leitura. A geração e a cópia para a mídia conferem os arquivos novamente.
+        // A comparação exata também preserva pastas NTFS que diferenciam maiúsculas de minúsculas.
+        var inspected = new Dictionary<string, Software>(StringComparer.Ordinal);
+        foreach (var reference in references)
         {
             ct.ThrowIfCancellationRequested();
             var app = Provision.Catalog.SingleOrDefault(a => a.Source == reference.Source);
             if (app == null)
             {
                 if (!LocalPath(reference.Source)) throw new InvalidDataException("Somente arquivos locais ou itens do catálogo são aceitos.");
-                try
+                if (!inspected.TryGetValue(reference.Source, out app))
                 {
-                    if (warnings != null)
-                    {
-                        StudioSession.RequireExternalPath(reference.Source);
-                        if (new FileInfo(reference.Source).Length == 0)
-                        {
-                            warnings.Add($"Instalador vazio ignorado. Adicione uma cópia válida de {reference.Source}.");
-                            continue;
-                        }
-                    }
-                    app = await Provision.LocalAsync(reference.Source, ct).ConfigureAwait(false);
+                    app = await ReadInstallerAsync(reference.Source, warnings, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (app == null) continue;
+                    inspected.Add(reference.Source, app);
                 }
-                catch (IOException ex) when (warnings != null &&
-                    ex is FileNotFoundException or DirectoryNotFoundException or DriveNotFoundException)
-                {
-                    warnings.Add($"Instalador ausente ignorado. Localize e adicione novamente {reference.Source}.");
-                    continue;
-                }
+                // Entradas do mesmo arquivo podem declarar argumentos ou hashes diferentes.
                 if (string.IsNullOrEmpty(reference.Sha256) || !app.Sha256.Equals(reference.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     if (warnings == null)

@@ -193,15 +193,63 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         ct.ThrowIfCancellationRequested();
     }
 
-    private static Task ForgetAsync(string workspace, string path, MountRecord record)
+    // A remoção é sempre não recursiva. Uma montagem cancelada pode deixar a árvore
+    // parcialmente projetada mesmo quando o DISM já não reconhece a montagem.
+    private async Task ForgetAsync(string workspace, string path, MountRecord record)
     {
-        return Failure.RetrySharingAsync(() =>
+        try
+        {
+            await Failure.RetrySharingAsync(() =>
+            {
+                EnsureUnloaded(workspace);
+                Validate(workspace, record);
+                MediaEngine.DeleteEmptyDirectory(record.Mount);
+            }).ConfigureAwait(false);
+        }
+        catch (IOException error) when (error.HResult == unchecked((int)0x80070091))
+        {
+            await IsolateResidueAsync(workspace, path, record).ConfigureAwait(false);
+        }
+
+        await Failure.RetrySharingAsync(() =>
         {
             EnsureUnloaded(workspace);
             Validate(workspace, record);
-            MediaEngine.DeleteEmptyDirectory(record.Mount);
+            if (Path.Exists(record.Mount))
+                throw new IOException("A pasta de montagem reapareceu durante a liberação. Diário preservado.");
             File.Delete(path);
-        });
+        }).ConfigureAwait(false);
+    }
+
+    private async Task IsolateResidueAsync(string workspace, string journal, MountRecord record)
+    {
+        // O chamador ainda possui o bloqueio exclusivo de .winforge. A primeira
+        // consulta já confirmou a ausência do alvo. Exigir uma segunda leitura
+        // após as tentativas de remover a pasta vazia, inclusive no cancelamento.
+        log("Pasta não vazia após a liberação. Conferindo novamente a sessão com o DISM.");
+        await cleanup.RequireWorkspaceIdleAsync(workspace, CancellationToken.None).ConfigureAwait(false);
+        EnsureUnloaded(workspace);
+        if (await ReadAsync(workspace, journal, CancellationToken.None).ConfigureAwait(false) != record)
+            throw new InvalidDataException("O diário mudou durante a recuperação. A pasta foi preservada.");
+        EnsureUnloaded(workspace);
+        Validate(workspace, record);
+        // Uma pasta irmã com nome que não é GUID fica fora da exclusão do projeto.
+        // Mover no mesmo volume preserva o conteúdo, sem abrir arquivos, alterar
+        // permissões ou seguir pontos de nova análise deixados pelo WIM.
+        string parent = Path.GetDirectoryName(workspace)!;
+        RequirePlainPath(parent);
+        RequirePlainPath(workspace);
+        string isolated = Path.Combine(parent, $"residuos-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.Move(record.Mount, isolated);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"Não foi possível isolar a pasta residual. Feche os programas que acessam " +
+                $"a pasta e use Limpar agora. O diário foi mantido.\n{record.Mount}", e);
+        }
+        log($"Resíduos da montagem isolados sem apagar arquivos. Origem • {record.Mount}\nDestino • {isolated}");
     }
 
     internal async Task RecoverAsync(string workspace, CancellationToken ct, bool allowGlobalCleanup = true)
@@ -230,7 +278,14 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         foreach (string mount in leftover)
         {
             ct.ThrowIfCancellationRequested();
-            MediaEngine.DeleteEmptyDirectory(mount);
+            EnsureUnloaded(workspace);
+            ValidateMount(workspace, mount);
+            try { MediaEngine.DeleteEmptyDirectory(mount); }
+            catch (IOException ex) when (ex.HResult == unchecked((int)0x80070091))
+            {
+                throw new IOException($"Pasta de montagem com arquivos e sem diário válido. " +
+                    $"O WinForge preservou a pasta por não conseguir confirmar sua origem.\n{mount}", ex);
+            }
         }
     }
 }

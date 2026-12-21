@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using WinForge.KnowledgeBase;
@@ -70,8 +71,26 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         gate.RunAsync(() => Recovery.ImageAsync(operation, work, () => NeedsRecovery(operation),
             token => InitializeCoreAsync(token, manual: true, automatic: true), ct), ct);
 
+    // Os mesmos nomes autorizam tanto a detecção quanto a liberação de cópias.
+    // Montagens e hives permanecem bloqueantes mesmo com nomes desconhecidos.
+    private static bool IsBuildCopy(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Length is 14 or 38 && name.StartsWith("build-", StringComparison.OrdinalIgnoreCase) &&
+            name[6..].All(char.IsAsciiHexDigit);
+    }
+
+    private static bool IsScanCopy(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Length == 41 && name.StartsWith("scan-", StringComparison.OrdinalIgnoreCase) &&
+            name.EndsWith(".wim", StringComparison.OrdinalIgnoreCase) &&
+            Guid.TryParseExact(name.AsSpan(5, 32), "N", out _);
+    }
+
     internal static bool HasInterruptedWork(string folder) => HasMount(folder) ||
-        Directory.EnumerateDirectories(folder, "build-*").Any() || Directory.EnumerateFiles(folder, "scan-*.wim").Any();
+        Directory.EnumerateDirectories(folder, "build-*").Any(IsBuildCopy) ||
+        Directory.EnumerateFiles(folder, "scan-*.wim").Any(IsScanCopy);
 
     private bool NeedsRecovery(ImageOperation operation)
     {
@@ -93,6 +112,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
     {
         if (initialized && !manual) return;
         initialized = false;
+        Recovery.LastCheck = MountCheck.Pending;
         MediaEngine.RequireAdmin();
         Directory.CreateDirectory(root);
         if (new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint) ||
@@ -100,6 +120,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
             throw new IOException("A área temporária não pode ser um link.");
         lease ??= new FileStream(Path.Combine(root, ".exclusive"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var failures = new List<Exception>();
+        int recovered = 0;
         foreach (string folder in Directory.GetDirectories(root))
         {
             ct.ThrowIfCancellationRequested();
@@ -112,6 +133,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
                 Report("Verificando sessão " + folder);
                 // Não apagar a mídia original extraída do projeto ainda aberto.
                 await CleanAsync(folder, keepWorkspace: current, allowGlobalCleanup: !automatic).ConfigureAwait(false);
+                recovered++;
             }
             catch (Exception e) when (!Failure.HasUnconfirmedProcess(e))
             {
@@ -120,9 +142,15 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
             }
         }
         if (failures.Count > 0)
-            throw new AggregateException("Há sessões pendentes. Feche os programas que usam a mídia e tente Limpar Montagens Órfãs.", failures);
+            throw new AggregateException("Há sessões pendentes. Consulte o log e use Limpar agora.", failures);
+        var isolated = Directory.EnumerateDirectories(root, "residuos-*")
+            .Where(path => Guid.TryParseExact(Path.GetFileName(path).AsSpan("residuos-".Length), "N", out _))
+            .ToArray();
+        foreach (string path in isolated) Report("Pasta residual isolada, preservada fora das sessões ativas • " + path);
         initialized = true;
-        Report("Verificação concluída. Nenhuma montagem pendente do WinForge.");
+        Recovery.LastCheck = isolated.Length > 0 ? MountCheck.Isolated :
+            recovered > 0 ? MountCheck.Recovered : MountCheck.Clear;
+        Report($"Verificação concluída. Sessões recuperadas • {recovered}. Pastas isoladas • {isolated.Length}.");
     }
 
     internal static bool OwnedWorkspace(string folder)
@@ -157,16 +185,13 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         using var lease = WimMountManager.Acquire(folder);
         if (HasMount(folder)) throw new IOException("Há uma montagem pendente nesta sessão.");
         // Somente artefatos de tentativas anteriores. Original contém a mídia em uso.
-        foreach (string file in Directory.GetFiles(folder, "scan-*.wim"))
+        foreach (string file in Directory.GetFiles(folder, "scan-*.wim").Where(IsScanCopy))
         {
-            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file)[5..], "N", out _)) continue;
             OfflineRegistry.RejectLink(file);
             await Failure.RetrySharingAsync(() => File.Delete(file)).ConfigureAwait(false);
         }
-        foreach (string path in Directory.GetDirectories(folder, "build-*"))
+        foreach (string path in Directory.GetDirectories(folder, "build-*").Where(IsBuildCopy))
         {
-            var name = Path.GetFileName(path)[6..];
-            if (name.Length is not (8 or 32) || !name.All(char.IsAsciiHexDigit)) continue;
             await Failure.RetrySharingAsync(() => TemporaryTree.Delete(folder, path)).ConfigureAwait(false);
         }
     }
@@ -300,7 +325,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
             return result ?? throw new InvalidDataException("A inspeção da edição não retornou dados.");
         }
         catch (Exception ex) { failure = ex; throw; }
-        finally { await FinishAttemptAsync(failure, () => File.Delete(temp)).ConfigureAwait(false); }
+        finally { await FinishAttemptAsync(Job, failure, () => File.Delete(temp), Report).ConfigureAwait(false); }
     }
 
     internal static bool CanInspectInPlace(ImageSource source, string workspace) =>
@@ -313,16 +338,32 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
     private void EnsureReady()
     {
         if (!initialized || !OwnedWorkspace(Job) || HasMount(Job))
-            throw new IOException("Verifique o projeto com Limpar Montagens Órfãs antes de continuar.");
+            throw new IOException("Use Limpar agora na tela Imagem antes de continuar.");
     }
 
-    private Task FinishAttemptAsync(Exception? error, Action cleanup) =>
-        Failure.CleanupAsync(error, () =>
+    internal static async Task FinishAttemptAsync(string workspace, Exception? error, Action cleanup,
+        Action<string> report, Product? published = null)
+    {
+        try
         {
-            if (!HasMount(Job)) return Failure.RetrySharingAsync(cleanup);
-            Report("Dados preservados para recuperação. Use Limpar Montagens Órfãs na seção Imagem.");
-            return Task.CompletedTask;
-        });
+            await Failure.CleanupAsync(error, () =>
+            {
+                if (!HasMount(workspace)) return Failure.RetrySharingAsync(cleanup);
+                const string pending = "Dados preservados para recuperação. Use Limpar agora.";
+                if (published != null) throw new IOException(pending);
+                report(pending);
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception release) when (published != null)
+        {
+            // A publicação por renomeação terminou. A falha de limpeza não invalida o arquivo.
+            // Manter a causa original para o bloqueio de sessões com processos não confirmados.
+            string hash = published.Hash.Length == 0 ? "" : "\nSHA-256 • " + published.Hash;
+            throw new IOException($"Arquivo já gerado em {published.Path}{hash}\n" +
+                $"Falha ao liberar os temporários. {release.Message}", release);
+        }
+    }
 
     private string MountPath() => Path.Combine(Job, "mount-" + Guid.NewGuid().ToString("N"));
 
@@ -332,8 +373,24 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         return VerifyChange(change, item, advanced);
     }
 
+    // Materializar e validar o lote inteiro antes da primeira remoção. Uma seleção
+    // importada nunca autoriza substituir uma versão por outra durante a geração.
+    internal static (ComponentChange Change, Component Item)[] ValidateBatch(
+        IReadOnlyList<ComponentChange> planned, IReadOnlyList<Component> inventory, bool advanced)
+    {
+        var lookup = new Dictionary<(string, string), Component>();
+        foreach (var item in inventory)
+            if (!lookup.TryAdd((item.Kind, item.Name), item))
+                throw new InvalidDataException($"Identidade repetida no inventário da edição. Confira {item.Name}.");
+        return planned.Select(change => (change,
+            VerifyChange(change, lookup.GetValueOrDefault((change.Kind, change.Name)), advanced))).ToArray();
+    }
+
     private static Component VerifyChange(ComponentChange change, Component? item, bool advanced)
     {
+        if (change.Kind == "Appx" && (item == null || DismCommands.Protected(item)))
+            throw new InvalidDataException($"A imagem não confirmou o pacote removível {change.Name}. " +
+                "Em Apps da ISO, use Conferir apps ou Atualizar apps e revise as diferenças antes de gerar novamente.");
         if (item == null || item.Locked || item.Active == change.Enable || (item.Kind == "Package" && !advanced) ||
             (change.Enable && item.Kind is not ("Feature" or "Capability")))
             throw new InvalidDataException($"Operação indisponível ou protegida. Atualize o inventário e confira {change.Name}.");
@@ -359,8 +416,11 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         var output = Path.GetFullPath(request.Output);
         var ext = Path.GetExtension(output).ToLowerInvariant();
         var iso = ext == ".iso";
-        if (ext is not (".iso" or ".wim" or ".esd") || Path.Exists(output) || MediaEngine.IsInside(root, output))
+        if (ext is not (".iso" or ".wim" or ".esd") || MediaEngine.IsInside(root, output))
             throw new IOException("Escolha um novo destino ISO, WIM ou ESD fora do espaço temporário.");
+        // Recusar um nome inviável antes de ler instaladores ou editar imagens. A publicação
+        // confere o destino novamente e continua sem permissão de sobrescrever outro arquivo.
+        MediaEngine.ValidateDestination(output);
         int[] indexes = Order(source.Editions, request.Primary, request.Retain);
         var edition = source.Editions.Single(e => e.Index == request.Primary);
         var arch = edition.Architecture;
@@ -400,6 +460,7 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         string temp = Path.Combine(Job, "build-" + Guid.NewGuid().ToString("N"));
         MediaEngine.CreateExclusiveDirectory(temp);
         Exception? failure = null;
+        Product? published = null;
         try
         {
             string media = Path.Combine(temp, "DVD");
@@ -407,7 +468,10 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
             string final = iso ? Path.Combine(media, "sources", esd ? "install.esd" : "install.wim") : output;
             if (iso)
             {
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                Report("Preparando a cópia de trabalho da mídia.");
                 await CopyMediaAsync(source.Media!, media, source.Install, ct);
+                Report($"Cópia de trabalho pronta em {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:N2} s.");
                 if (boot.Length != 0 || bootDrivers.Length != 0)
                 {
                     await engine.MountAsync(Path.Combine(media, "sources", "boot.wim"), request.BootIndex, MountPath(), true,
@@ -437,11 +501,8 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
                             foreach (var warning in warnings) Report(warning);
                             verifiedFamilies = AppExclusions.MatchFamilies(requestedFamilies, observed);
                         }
-                        var lookup = inventory.ToDictionary(item => (item.Kind, item.Name));
-                        // Validar o lote inteiro contra a leitura atual antes da primeira remoção.
                         var planned = AppExclusions.Plan(profile.Components, exclusions, inventory, verifiedFamilies);
-                        var changes = planned.Select(change => (Change: change,
-                            Item: VerifyChange(change, lookup.GetValueOrDefault((change.Kind, change.Name)), request.AllowPackages))).ToArray();
+                        var changes = ValidateBatch(planned, inventory, request.AllowPackages);
                         if (checkOnSignIn)
                             Report($"Apps do primeiro acesso • {planned.Count - profile.Components.Count} remoções adicionais na imagem. " +
                                 $"Verificação por nova conta • {exclusions.Length + verifiedFamilies.Length} aplicativo(s).");
@@ -481,12 +542,21 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
                 // Reexportar após o commit remove do contêiner os dados que perderam referência.
                 await engine.ExportAsync(work, final, Enumerable.Range(1, indexes.Length), ct);
             }
-            if (!iso) return new(output, "");
-            await Provision.WriteAsync(media, profile.Setup, arch, apps, commands, new Forwarder(Report), ct);
-            return new(output, await engine.BuildIsoAsync(media, output, profile.NoPrompt, ct));
+            string hash = "";
+            if (iso)
+            {
+                await Provision.WriteAsync(media, profile.Setup, arch, apps, commands, new Forwarder(Report), ct);
+                hash = await engine.BuildIsoAsync(media, output, profile.NoPrompt, ct);
+            }
+            published = new(output, hash);
+            return published;
         }
         catch (Exception ex) { failure = ex; throw; }
-        finally { await FinishAttemptAsync(failure, () => TemporaryTree.Delete(Job, temp)).ConfigureAwait(false); }
+        finally
+        {
+            await FinishAttemptAsync(Job, failure, () => TemporaryTree.Delete(Job, temp), Report, published)
+                .ConfigureAwait(false);
+        }
     }
 
     private sealed class Forwarder(Action<string> action) : IProgress<string>
@@ -494,24 +564,60 @@ public sealed class StudioSession(IProgress<MediaProgress> progress) : IStudioSe
         public void Report(string value) => action(value);
     }
 
-    private async Task CopyMediaAsync(string source, string target, string exclude, CancellationToken ct)
+    internal async Task CopyMediaAsync(string source, string target, string exclude, CancellationToken ct)
     {
-        Directory.CreateDirectory(target);
-        foreach (var path in Directory.EnumerateFileSystemEntries(source))
+        ct.ThrowIfCancellationRequested();
+        if (MediaEngine.IsInside(source, target) || MediaEngine.IsInside(target, source))
+            throw new IOException("A cópia da mídia precisa de uma pasta separada da origem.");
+        exclude = Path.GetFullPath(exclude);
+        var pending = new Stack<(DirectoryInfo Input, string Output)>();
+        pending.Push((new DirectoryInfo(source), Path.GetFullPath(target)));
+        const FileOptions options = FileOptions.Asynchronous | FileOptions.SequentialScan;
+        // Um único buffer para a árvore, inclusive para boot.wim. O FileStream não aloca
+        // novos buffers de 128 KiB para cada arquivo pequeno da mídia.
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(1024 * 1024);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (path.Equals(exclude, StringComparison.OrdinalIgnoreCase)) continue;
-            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("A mídia contém links incompatíveis com uma cópia segura.");
-            string next = Path.Combine(target, Path.GetFileName(path));
-            if (Directory.Exists(path)) await CopyMediaAsync(path, next, exclude, ct);
-            else
+            while (pending.TryPop(out var folder))
             {
-                if (new FileInfo(path).Length > 16_000_000) Report("Copiando " + Path.GetFileName(path));
-                await using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
-                await using var dst = new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true);
-                await src.CopyToAsync(dst, ct);
+                ct.ThrowIfCancellationRequested();
+                OfflineRegistry.RejectLink(folder.Input.FullName);
+                Directory.CreateDirectory(folder.Output);
+                OfflineRegistry.RejectLink(folder.Output);
+                foreach (var entry in folder.Input.EnumerateFileSystemInfos())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("A mídia contém links incompatíveis com uma cópia segura.");
+                    if (entry.FullName.Equals(exclude, StringComparison.OrdinalIgnoreCase)) continue;
+                    string next = Path.Combine(folder.Output, entry.Name);
+                    if (entry is DirectoryInfo child)
+                    {
+                        pending.Push((child, next));
+                        continue;
+                    }
+
+                    long expected = ((FileInfo)entry).Length;
+                    if (expected > 16_000_000) Report("Copiando " + entry.Name);
+                    ct.ThrowIfCancellationRequested();
+                    await using var src = new FileStream(entry.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1, options);
+                    if (src.Length != expected)
+                        throw new InvalidDataException($"O tamanho da origem mudou antes da cópia. {entry.Name}");
+                    await using var dst = new FileStream(next, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, options);
+                    long remaining = expected;
+                    while (remaining > 0)
+                    {
+                        var block = buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length));
+                        await src.ReadExactlyAsync(block, ct).ConfigureAwait(false);
+                        await dst.WriteAsync(block, ct).ConfigureAwait(false);
+                        remaining -= block.Length;
+                    }
+                    if (dst.Position != expected || src.Length != expected)
+                        throw new InvalidDataException($"O tamanho da cópia diverge da origem. {entry.Name}");
+                }
             }
+            ct.ThrowIfCancellationRequested();
         }
+        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 }

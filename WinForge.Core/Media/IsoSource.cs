@@ -91,6 +91,7 @@ public sealed partial class MediaEngine
         destination = Vacant(destination);
         CheckSpace(destination, new FileInfo(iso).Length + GiB);
         Report("Ler ISO", "Abrindo mídia em modo somente leitura.", 0);
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         using var disk = IsoDevice.Open(iso);
         string drive = await IsoDevice.VolumeAsync(disk, ct).ConfigureAwait(false);
         ValidateMedia(drive);
@@ -103,7 +104,7 @@ public sealed partial class MediaEngine
             await CopyMediaAsync(drive, staging, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Directory.Move(staging, destination);
-            Report("Extração", "Mídia copiada e liberada para edição.", 100);
+            Report("Extração", $"Mídia copiada e liberada para edição em {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:N2} s.", 100);
         }
         catch (Exception ex) { failure = ex; throw; }
         finally

@@ -2,36 +2,68 @@
 
 ## Resultado da compilação e dos testes
 
-A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. O VSTest executou **998 testes aprovados, nenhuma falha e nenhum teste ignorado** com .NET 10.0.15. A compilação teve zero avisos e erros. O executável autossuficiente inclui o .NET 8. O [relatório de auditoria](AUDITORIA.md) registra a etapa anterior de revisão.
+A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. O VSTest executou **1.113 testes aprovados, nenhuma falha e nenhum teste ignorado** com .NET 10.0.15. A compilação teve zero avisos e erros. O executável autossuficiente inclui o .NET 8. O [relatório de auditoria](AUDITORIA.md) registra a etapa anterior de revisão.
 
 | Conjunto | Testes | Escopo |
 | --- | ---: | --- |
+| AllAppsTests | 11 | Catálogo sem filtro, identidades externas, busca por apelidos, seleção condicional, relatório da VM e exportação do coletor |
 | AppExclusionTests | 24 | Identidades exatas, perfis, lista de fixados, famílias por publicador, proteção de pacotes e conferência após remoção |
 | AuditRegressionTests | 23 | Perfis ambíguos, escrita atômica, caminhos estendidos, seleção de componentes, busca e exportação direta |
 | AutomaticRecoveryTests | 25 | Bloqueios transitórios, limites de tentativas, exclusão mútua, cancelamento, falhas simultâneas e preservação do erro ao gerar |
-| AutomaticRecoveryUiTests | 8 | Comando WPF, preferência na inicialização, arquivo JSON bloqueado e inventário Appx parcial |
+| AutomaticRecoveryUiTests | 11 | Botão manual, resultado da verificação, mensagens repetidas, preferência na inicialização, arquivo JSON bloqueado e inventário Appx parcial |
 | CatalogTests | 272 | Fichas, operações de Registro, serviços, componentes e perfis |
-| DesktopInventoryTests | 9 | Leitura offline das duas chaves Uninstall em hives de teste, cancelamento e entradas inválidas |
+| DesktopInventoryTests | 13 | Hives SOFTWARE e NTUSER do perfil padrão, entradas Win32 de 32 e 64 bits, cancelamento e isolamento de falhas |
 | MetadataTests | 272 | Contrato de cada ficha, distribuição, duplicatas, compatibilidade, busca, migração e exportação |
 | MediaTests | 46 | Argumentos e interpretação do DISM, proteções e mídia |
-| ImageAppsTests | 33 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive e falhas de leitura |
-| ImageWorkflowTests | 14 | Escolha da edição antes da inspeção, cache por ISO, troca de mídia, pesquisa, salvamento e restauração do perfil |
-| ProfileReuseTests | 18 | Perfis antigos e atuais, gravação segura, arquivos ausentes ou alterados e correspondência entre mídias |
+| MediaOutputTests | 10 | Percentuais de progresso e diagnóstico limitado em listagens grandes do DISM |
+| MediaStagingTests | 11 | Cópia, cancelamento, preservação de arquivos, identificação de resíduos e falhas depois da publicação |
+| ImageAppsTests | 34 | Formatos do inventário, identificação de pacotes, manifestos, OneDrive, atalhos e falhas de leitura |
+| ImageWorkflowTests | 21 | Escolha da edição, cache por ISO, importação com e sem montagem, troca de mídia, pesquisa, conferência de versões e atualização da fila |
+| InstalledAppReportTests | 30 | Tipo de arquivo, contrato do relatório, limites, UTF-8, rejeição de campos inválidos e cancelamento |
+| ProfileReuseTests | 26 | Elegibilidade do perfil, verificação do lote antes das remoções, perfis antigos, gravação segura e correspondência entre mídias |
+| ProfilePerformanceTests | 8 | Reutilização na mesma leitura, argumentos, validação individual do hash, nova leitura na geração e cancelamento |
 | ProvisionTests | 47 | XML, argumentos de instalação e provisionamento |
 | SessionTests | 49 | Validação, sessões, recuperação e perfis |
+| StartInventoryTests | 6 | Atalhos do perfil padrão e da máquina, fixados JSON e XML, deduplicação, limites e cancelamento |
 | ViewModelTests | 13 | Navegação inicial, catálogo sem imagem, pesquisa, seleções, XML e revisão |
 | ProcessRunnerTests | 12 | Processos reais, descendentes, falha de leitor, limites de saída e tempo |
 | MountProcessTests | 11 | Escopo dos auxiliares, pipes herdados, cancelamento, códigos de sucesso e erro |
+| MountProgressTests | 6 | Avisos durante montagem e desmontagem, percentual real, encerramento e cancelamento com relógio simulado |
 | OfflineRegistrySessionTests | 29 | Encerramento, recuperação de hives, marcas WIM e remoção do OneDrive com bloqueios, cancelamento, hardlinks, diretórios e montagens de outra sessão |
-| WimMountManagerTests | 42 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount e falhas simuladas do DISM |
+| WimMountManagerTests | 48 | Diário, inventário, bloqueios, conflitos, transições de Needs Remount, isolamento de resíduos e falhas simuladas do DISM |
 | RecoveryPreferencesTests | 12 | Leitura e gravação da preferência local, integridade do arquivo e rejeição de formatos inválidos |
 | ResilienceTests | 23 | Semáforos, fechamento, arquivos em uso, pastas e propagação de erros |
+| UiPerformanceTests | 4 | Lotes no Dispatcher, filtros, plano sem componentes e validação prévia do destino |
 | UiRecoveryTests | 6 | Comandos WPF, cancelamento, fechamento, histórico limitado, persistência do log, falha de gravação e ocultação de senha |
 | WindowsIsoTests | 10 | Geração nativa, conteúdo em caminhos longos, boot BIOS e UEFI, carregador sem confirmação, hash, cancelamento e critérios de inspeção de WIM |
 
 Para reproduzir a execução, use `.\build.ps1` na pasta da solução. O resultado detalhado fica em `artifacts\tests\WinForge.trx`. O VSTest pode informar que usou uma pasta temporária para seus arquivos auxiliares. O relatório TRX é gravado no caminho indicado pelo script.
 
 Os testes de remoção usam arquivos temporários. O teste de preservação do arquivo compartilhado cria dois nomes para o mesmo arquivo em NTFS. Ambientes isolados que proíbem hardlinks podem recusar essa criação. O ensaio no Windows preservou o conteúdo e o atributo de somente leitura do segundo nome.
+
+## Importação rápida de perfis Appx
+
+Uma sessão anterior de Windows 11 Pro x64 registrou 20 ms até a leitura do perfil, 144,46 s de montagem, 4,45 s de consulta de aplicativos e 113,95 s de desmontagem. O processo chegou a 94% e permaneceu 127,47 s sem atualizar esse percentual. O tempo total de importação registrado foi de 263,3 s.
+
+O novo fluxo foi medido em WPF com um perfil local de 26 ajustes e 11 remoções Appx, usando uma sessão simulada com os metadados de uma mídia já aberta. O teste falharia se o aplicativo solicitasse uma montagem de inspeção. Até a revisão das 37 alterações, a primeira importação levou 79,1 ms e a mediana das seis repetições foi de aproximadamente 25 ms. A medição exclui abertura da ISO, interação humana e geração. A conferência final pelo DISM na montagem de trabalho continua obrigatória. Esta validação não gerou uma ISO real.
+
+## Desempenho com inventário carregado
+
+Comparamos o estado anterior à revisão com a versão final no mesmo PC, em Release com .NET 8.0.34. A janela WPF foi medida e organizada sem exibição na tela, em 1280 × 800, com uma sessão simulada de 120 aplicativos e 900 recursos. Para cada operação, descartamos uma rodada de aquecimento e registramos a mediana das cinco seguintes com `Stopwatch`. Usamos arquivos temporários em E:.
+
+| Operação | Antes | Depois |
+| --- | ---: | ---: |
+| Importar JSON local com 120 remoções e exibir a revisão | 200,69 ms | 26,21 ms |
+| Alternar compressão ESD e atualizar a revisão | 152,85 ms | 11,79 ms |
+| Aplicar oito filtros sucessivos e consultar os resultados | 9,85 ms | 3,62 ms |
+| Receber 600 mensagens de progresso com o console recolhido | 43,35 ms | 3,00 ms |
+| Preparar e retirar uma cópia de teste com 300 arquivos de 4 KiB e um de 32 MiB | 150,85 ms | 113,80 ms |
+
+A importação manteve as 120 alterações e a sequência de filtros produziu a mesma soma de 4.074 resultados. Na revisão, o WPF preparou inicialmente quatro elementos visuais para 121 entradas, contando o cabeçalho. A troca de opção passou de 15.317.480 para 1.082.688 bytes alocados na thread da interface, medidos com `GC.GetAllocatedBytesForCurrentThread`.
+
+Na verificação de rolagem, o teste alcançou a última linha e voltou ao cabeçalho em 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860. Também exercitou a alteração de uma opção pelo controle WPF, o console expandido com 2.000 mensagens e o relógio durante uma operação simulada. O rastreamento de associações de dados não indicou avisos.
+
+O inventário já estava disponível. A medição da importação inclui leitura do JSON, conferência na sessão e atualização visual. O ensaio de cópia usa dados artificiais e inclui a remoção do diretório temporário. As durações variam conforme o computador e a carga. Esta rodada não mediu uma montagem real, alteração de uma instalação do Windows ou geração de uma ISO oficial pelo DISM.
 
 ## Medição anterior de desempenho da busca
 
@@ -58,11 +90,21 @@ Os testes simularam sessões com pendências, falhas de leitura e erros do DISM.
 
 O teste de perfil abriu um arquivo JSON temporário com acesso exclusivo, liberou o bloqueio após o aviso no log e confirmou a leitura sem repetir a caixa de diálogo. A preferência foi recarregada antes da inicialização de uma nova sessão de teste.
 
-O controle foi renderizado em WPF nos estados ativado e desativado em 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860, sem avisos de associação de dados. A verificação usou uma sessão simulada. Não houve nova montagem elevada de uma imagem real para testar esta opção.
+O controle foi renderizado em WPF nos estados ativado e desativado em 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860, sem avisos de associação de dados. A verificação usou uma sessão simulada.
+
+### Pasta não vazia após o cancelamento de uma montagem
+
+Os testes reproduzem o cancelamento antes de o DISM registrar uma montagem e a recuperação posterior de um diário válido com arquivos residuais. Conferem a preservação dos arquivos, a repetição da limpeza sem nova movimentação e a interrupção se surgir uma hive pendente, se o diário mudar ou se outra montagem passar a usar a imagem.
+
+Também executamos a versão publicada com elevação em uma máquina Windows 11 com falha real `0x80070091`. O log anterior registrou o cancelamento de uma montagem de leitura aos 93%. O WinForge confirmou novamente a ausência de montagens da sessão, isolou a pasta com resíduos e verificou a área antes de liberar a cópia de trabalho. O log confirmou uma sessão recuperada e uma pasta isolada em 2,3 s. A janela permaneceu responsiva. Esse ensaio não incluiu montar novamente a ISO ou gerar uma mídia.
 
 ## Aplicativos e perfis JSON
 
-A ampliação de Apps da ISO acrescentou 96 casos ao conjunto de 856 testes. A suíte cobre a seleção por filtro, o perfil de exemplo e o plano de construção. O cenário de primeiro acesso foi testado também com Windows PowerShell 5.1 e nove pacotes simulados. Somente os três alvos esperados foram selecionados. O ensaio preservou uma variante beta, outro aplicativo da Adobe, um publicador diferente, um framework, um recurso e um pacote não removível. Os comandos de consulta e remoção foram simulados. Nenhum aplicativo do computador foi removido.
+A tela [Todos os aplicativos](docs/catalogo-apps.png) abriu com as 96 fichas Appx e exibiu 218 linhas após receber uma edição simulada com 120 pacotes extras e dois itens do Iniciar. Foram verificadas 20 renderizações WPF em .NET 8.0.34. As larguras de 634, 830, 1024 e 1400 unidades lógicas cobriram catálogo, imagem, pesquisa por Adobe, atalhos e relatório do Windows instalado. Nenhuma falha de vínculo foi registrada.
+
+O coletor foi exercitado em Windows PowerShell 5.1 com fontes simuladas, incluindo falta de elevação, falhas de consulta e limites de tamanho. O leitor em .NET 8 abriu os arquivos exportados com 12 e 16.384 entradas. Os ensaios desta ampliação não usaram uma VM ou uma ISO real. O inventário da edição e o relatório de outra instalação permanecem separados.
+
+Uma ampliação anterior de Apps da ISO acrescentou 96 casos ao conjunto de 856 testes. A suíte cobre a seleção por filtro, o perfil de exemplo e o plano de construção. O cenário de primeiro acesso foi testado também com Windows PowerShell 5.1 e nove pacotes simulados. Somente os três alvos esperados foram selecionados. O ensaio preservou uma variante beta, outro aplicativo da Adobe, um publicador diferente, um framework, um recurso e um pacote não removível. Os comandos de consulta e remoção foram simulados. Nenhum aplicativo do computador foi removido.
 
 A tela **Iniciar e promoções** foi renderizada em processo WPF isolado no .NET 8.0.34, sem abrir a janela elevada. Oito renderizações cobriram 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860 unidades lógicas, com a lista completa e com a pesquisa por WhatsApp. Foram exibidas 88 linhas sem filtro e três com filtro, sem avisos de vinculação. A tela usou dados de catálogo, sem carregar uma ISO.
 

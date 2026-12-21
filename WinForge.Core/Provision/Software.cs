@@ -80,7 +80,7 @@ public static partial class Provision
     private static bool Supported(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".exe" or ".msi" or ".msix" or ".bat" or ".ps1";
 
-    private static void RequireLocal(string source)
+    private static string RequireLocal(string source, bool importing = false)
     {
         if (!Path.IsPathFullyQualified(source) || source[1] != ':' || source.AsSpan(2).Contains(':') ||
             !Supported(source) || new DriveInfo(source[..2]).DriveType == DriveType.Network)
@@ -93,8 +93,12 @@ public static partial class Provision
             if (source[i] == Path.DirectorySeparatorChar &&
                 File.GetAttributes(source[..i]).HasFlag(FileAttributes.ReparsePoint))
                 throw new ArgumentException("A pasta do instalador não pode conter links ou junções.");
-        if (!File.Exists(source) || File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint))
+        // Na importação, diferenciar um arquivo ausente de um caminho inseguro.
+        // GetAttributes propaga FileNotFoundException só depois de validar as pastas.
+        if ((!importing && !File.Exists(source)) ||
+            (File.GetAttributes(source) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             throw new ArgumentException("Escolha um instalador existente sem links.");
+        return source;
     }
 
     // Examina a assinatura textual do empacotador. Nunca inicia o instalador no computador de preparação.
@@ -113,15 +117,18 @@ public static partial class Provision
         return "";
     }
 
-    public static async Task<Software> LocalAsync(string path, CancellationToken ct)
+    public static async Task<Software> LocalAsync(string path, CancellationToken ct) =>
+        await ReadLocalAsync(path, importing: false, ct).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Arquivo de instalação vazio.");
+
+    internal static async Task<Software?> ReadLocalAsync(string path, bool importing, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        RequireLocal(path);
-        path = Path.GetFullPath(path);
+        path = RequireLocal(path, importing);
         string name = Path.GetFileName(path);
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (file.Length == 0) throw new InvalidDataException("Arquivo de instalação vazio.");
+        if (file.Length == 0) return null;
         byte[] header = [];
         if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {

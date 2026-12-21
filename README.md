@@ -14,13 +14,19 @@ Se a janela estiver estreita, passe o ponteiro sobre os ícones da barra lateral
 
 ## Aplicativos e menu Iniciar
 
-Em **Apps da ISO → Iniciar e promoções**, selecione os aplicativos a excluir ou use **Selecionar promoções**. O atalho inclui WhatsApp, Adobe Express, LinkedIn e Spotify, reduz instalações sugeridas e propõe uma lista inicial com Configurações e Explorador no Windows 11 compatível. Cada escolha pode ser desmarcada separadamente.
+Abra [**Apps da ISO → Todos os aplicativos**](docs/catalogo-apps.png). WhatsApp, Adobe Express, LinkedIn e Spotify ficam no topo dos 96 aplicativos do catálogo. Abra uma imagem para incluir os aplicativos da edição, inclusive os que o WinForge ainda não conhece. **Só na imagem** filtra o inventário offline. **Atalhos e fixados** mostra as referências do Iniciar separadamente.
+
+Para escolher o que remover, confira a origem de cada linha. **Selecionar promoções** propõe os quatro aplicativos, a redução de instalações sugeridas e um Iniciar com Configurações e Explorador no Windows 11 compatível. Confira a lista antes de aceitar.
+
+Para conferir o que apareceu após instalar o Windows em uma VM, use **Windows instalado → Salvar script**. Execute o [coletor](Export-WinForgeApps.ps1) na VM e use **Abrir relatório** para consultar o arquivo `WinForge.apps.json`. [Veja o passo a passo](GUIA.md#conferir-o-windows-instalado).
 
 O [perfil de exemplo para Windows 11](profiles/Win11-sem-promocoes.json) contém essas seis escolhas. Abrir um perfil substitui as escolhas anteriores. Para manter a configuração atual, use o botão da tela e salve outro JSON. O [guia de aplicativos](GUIA.md#iniciar-e-promoções) detalha os limites por edição e a verificação no primeiro acesso.
 
 ## Recuperação automática
 
 Em **Imagem**, ative **Recuperação automática** para tentar liberar montagens órfãs e repetir leituras temporariamente bloqueadas. O WinForge também tenta de novo ao encontrar um perfil JSON em uso durante a leitura ou a gravação. A geração da mídia nunca se repete sozinha. A opção começa desativada e fica salva para o usuário deste PC. Consulte os [limites da recuperação](GUIA.md#cancelamento-e-recuperação).
+
+Para fazer uma verificação imediata, use **Imagem → Limpar agora**. O texto abaixo da preferência mostra o resultado. Se sobrarem arquivos após o cancelamento, uma pasta identificada pode ser isolada em `Jobs\residuos-<GUID>` após nova confirmação do DISM. O log mostra o caminho.
 
 ## Reutilizar as configurações ao formatar
 
@@ -33,7 +39,7 @@ O perfil guarda as escolhas de edições, remoções, ajustes, serviços, instal
 1. Abra `WinForge.Studio.exe` em Windows x64. O executável publicado inclui o runtime do .NET 8 e solicita elevação pelo UAC. Esta compilação local não tem assinatura digital. Confira a origem e o SHA-256 ou compile a partir do código.
 2. A geração de ISO usa o gravador UDF integrado ao Windows. **O Windows ADK é opcional.** O WinForge usa os arquivos de inicialização da mídia e pode recorrer ao `oscdimg.exe` se a API do Windows falhar e o programa já estiver instalado.
 3. Em **Imagem**, abra uma ISO oficial ou um WIM/ESD. A edição principal recebe a manutenção e passa ao índice 1. Edições adicionais marcadas mantêm o conteúdo interno. A escolha de programas e o XML são comuns à ISO.
-4. Em [**Apps da ISO**](docs/aplicativos.png), veja os aplicativos da edição. A leitura começa ao entrar nessa tela ou importar um perfil que exija a conferência dos componentes. O WinForge reaproveita o inventário da edição na mesma sessão da ISO. Marque apenas o que deseja remover. Use **Ver catálogo** para consultar fichas sem detecção confirmada e **Ler recursos e pacotes** para consultar as outras categorias.
+4. Em [**Apps da ISO**](docs/catalogo-apps.png), revise as remoções. Se o JSON for compatível com a edição, as remoções Appx aparecem como **Do JSON** sem uma montagem de inspeção. **Conferir apps** antecipa a verificação. Se preferir gerar diretamente, o WinForge confere todos os pacotes na imagem de trabalho antes da primeira remoção. Use **Ler recursos e pacotes** para as outras categorias.
 5. Em **Construir**, revise as opções, escolha um nome de saída novo e acompanhe o console. Para converter formatos sem instalar programas ou automatizar o Setup, use **Exportar WIM** ou **Exportar ESD**. Para criar mídia inicializável, use uma ISO como origem e selecione **Gerar ISO**.
 6. Teste a saída em uma VM com disco vazio antes do uso em hardware. Guarde a ISO original e o perfil JSON para conseguir reproduzir o processo.
 

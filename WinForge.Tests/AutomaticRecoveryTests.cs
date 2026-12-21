@@ -297,7 +297,7 @@ public sealed class AutomaticRecoveryTests
             }, stop.Token));
         Assert.Equal(1, attempts);
         Assert.Equal(0, cleanups);
-        Assert.Contains("Recuperar montagens", log.Entries.Last().Message);
+        Assert.Contains("Limpar agora", log.Entries.Last().Message);
     }
 
     [Fact]

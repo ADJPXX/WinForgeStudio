@@ -17,23 +17,26 @@ public sealed partial class StudioViewModel
 
     private bool HasOneDrive => inventory?.Apps.OneDriveInstallers.Count > 0;
     public bool ShowAdvanced => KindIndex is > 0 and < 5;
-    public bool ShowInventoryList => HasSource || KindIndex == 5 || ShowPromotions;
-    public bool ShowInventoryStart => !ShowInventoryList;
-    public string CatalogButton => KindIndex == 5 ? "Ver detectados" : "Ver catálogo";
+    private const int ImageOnly = 10, StartMenu = 11;
+    public bool ShowPromotionSelection => KindIndex is 0 or Promotions;
     public bool ShowUnlock => KindIndex is 3 or 4;
-    public string ComponentCount => inventory is null ? "Escolha a edição e abra Apps da ISO para consultar os aplicativos." :
+    public string ComponentCount => HasProfileApps ? $"{profileApps.Length} apps do JSON  •  Imagem ainda não conferida" :
+        inventory is null ? "Escolha a edição e abra Apps da ISO para consultar os aplicativos." :
         (inventory.Apps.Apps.Count == 0 && inventory.Apps.Warning != null
             ? "Appx sem confirmação" : $"{inventory.Apps.Apps.Count} Appx provisionados") +
         (HasOneDrive ? "   •   OneDrive desktop" : "") +
         (inventory.Apps.StagedApps.Count == 0 ? "" : $"   •   {inventory.Apps.StagedApps.Count} por manifesto") +
         (inventory.Apps.SystemApps.Count == 0 ? "" : $"   •   {inventory.Apps.SystemApps.Count} do sistema") +
-        (inventory.Apps.DesktopApps.Count == 0 ? "" : $"   •   {inventory.Apps.DesktopApps.Count} Win32");
+        (inventory.Apps.DesktopApps.Count == 0 ? "" : $"   •   {inventory.Apps.DesktopApps.Count} Win32") +
+        (inventory.Apps.StartEntries.Count == 0 ? "" : $"   •   {inventory.Apps.StartEntries.Count} no Iniciar") +
+        (inventory.Apps.Warning == null ? "" : "   •   Leitura parcial");
     public string EditionTitle => Primary?.Data.Name ?? "Abra uma imagem para começar";
     public string InventoryNote
     {
         get
         {
             if (ShowPromotions) return "Ajuste os atalhos do Iniciar e escolha o que remover na primeira entrada de cada conta.";
+            if (HasProfileApps) return "Edite as remoções agora. Conferir apps monta a imagem para verificar os pacotes antes da geração.";
             if (inventory == null) return Primary == null
                 ? "Escolha uma ISO, WIM ou ESD em Imagem. A leitura dos aplicativos é automática."
                 : "Aguarde a leitura. Se foi interrompida, use Atualizar apps.";
@@ -46,7 +49,7 @@ public sealed partial class StudioViewModel
             string note = missing.Count == 0 ? "" :
                 "Sem detecção confirmada de " + string.Join(", ", missing) + ". Alguns apps chegam após a instalação.";
             if (inventory.Apps.Warning != null)
-                note = ("Leitura parcial. Veja o log. " + note).TrimEnd();
+                note = ("Veja no log quais origens ficaram pendentes. " + note).TrimEnd();
             return note;
         }
     }
@@ -54,38 +57,52 @@ public sealed partial class StudioViewModel
     {
         get
         {
+            if (ShowInstalled) return InstalledSummary;
             if (ShowPromotions) return ComponentList.Any()
                 ? "Escolhas para novas contas. A lista inclui apps que podem chegar depois da instalação."
                 : "Nenhuma opção com estes filtros.";
             if (KindIndex == 5) return ComponentList.Any()
                 ? "Somente consulta. Estes itens ainda não foram identificados na edição." : "Nenhuma referência com estes filtros.";
-            if (Primary == null) return "";
+            if (KindIndex == 0)
+            {
+                var rows = ComponentList;
+                if (!rows.Any()) return "Nenhum aplicativo com estes filtros.";
+                int catalog = rows.Count(c => c.Item is PackageDefinition);
+                if (HasProfileApps) return $"{rows.Count() - catalog} do perfil  •  {catalog} do catálogo  •  Conferência pendente";
+                int shortcuts = rows.Count(c => c.Item is StartEntry);
+                int detected = rows.Count() - catalog - shortcuts;
+                return inventory == null
+                    ? $"{catalog} no catálogo  •  Abra uma imagem para verificar a edição."
+                    : $"{detected} na imagem  •  {shortcuts} no Iniciar  •  {catalog} do catálogo sem instalação confirmada";
+            }
+            if (Primary == null && inventory == null) return "Abra uma imagem para consultar esta categoria.";
             if (KindIndex is 1 or 2 or 3 && inventory?.Other == null)
                 return "Clique em Ler recursos e pacotes para consultar esta categoria.";
-            if (inventory == null || ComponentList.Any()) return "";
-            if (KindIndex == 0 && AppFilter.Trim().Length > 0)
-                return "Sem detecção com estes filtros. Consulte Iniciar e promoções para apps que chegam depois.";
-            return KindIndex == 0 && !inventory.Apps.Apps.Any() && !staged.Any() && !HasOneDrive
-                ? "Nenhum aplicativo identificado. Consulte o log para conferir o resultado da leitura."
-                : "Nenhum resultado com estes filtros.";
+            if (HasProfileApps) return "Use Conferir apps para consultar os aplicativos presentes na imagem.";
+            if (inventory == null) return "Aguardando a leitura da edição.";
+            if (!ComponentList.Any()) return "Nenhum resultado com estes filtros.";
+            return KindIndex == StartMenu ? "Atalhos e fixados podem abrir sites ou a Store. A instalação não é garantida." : "";
         }
     }
 
-    private int Priority(Choice row) => row.Help.Id switch
+    private int Priority(Choice row)
     {
-        _ when ShowPromotions && row.Item is TweakDefinition => Array.IndexOf(appSettings, row),
-        _ when row.Group == "FirstSignIn" => PromotionPriority(((PackageDefinition)row.Item).Id),
-        _ when row.Group == "FirstSignInFamily" => 20,
-        "appx-microsoft-copilot" => 0,
-        "priv-remove-onedrive" => 1,
-        "appx-clipchamp" => 2,
-        _ => row.Item is Component { Kind: "Appx" } ? 3 : row.Group == "Appx" ? 4 : 5
-    };
-
-    private static int PromotionPriority(string id)
-    {
-        int position = Array.IndexOf(Suggestions, id);
-        return position < 0 ? 20 : 10 + position;
+        if (ShowPromotions && row.Item is TweakDefinition) return Array.IndexOf(appSettings, row);
+        if (KindIndex is 0 or Promotions)
+        {
+            string id = row.Item is PackageDefinition app ? app.Id : row.Help.Id;
+            int suggestion = Array.IndexOf(Suggestions, id);
+            if (suggestion >= 0) return ShowPromotions ? 10 + suggestion : suggestion - Suggestions.Length - 1;
+            if (row.Group == "ProfileApp") return -1;
+            if (row.Item is PackageDefinition || row.Group == "FirstSignInFamily") return 20;
+        }
+        return row.Help.Id switch
+        {
+            "appx-microsoft-copilot" => 0,
+            "priv-remove-onedrive" => 1,
+            "appx-clipchamp" => 2,
+            _ => row.Item is Component { Kind: "Appx" } ? 3 : row.Group == "Appx" ? 4 : 5
+        };
     }
 
     private IEnumerable<Choice> Unconfirmed()
@@ -94,49 +111,58 @@ public sealed partial class StudioViewModel
         return references.Where(row => !detected.Contains(row.Help.Id));
     }
 
-    [RelayCommand]
-    private void ToggleCatalog()
+    // Um pacote confirmado mantém a identidade completa do DISM e sua seleção original.
+    // Nunca deduplicar por título, nome de atalho ou semelhança entre fornecedores.
+    private IEnumerable<Choice> AppCatalogRemainder()
     {
-        KindIndex = KindIndex == 5 ? 0 : 5;
-        Inspector = Guide.Inventory;
-        RiskIndex = 0;
-        AppFilter = "";
-        EnsureAppsVisible();
+        var represented = Components.Concat(staged).Concat(profileApps).Select(c => c.Help.Id).ToHashSet();
+        foreach (var option in firstSignIn)
+            if (represented.Add(((PackageDefinition)option.Item).Id)) yield return option;
+        foreach (var reference in references)
+            if (reference.Group == "Appx" && represented.Add(reference.Help.Id)) yield return reference;
     }
 
-    public IEnumerable<Choice> ComponentList
+    // A lista e o aviso de lista vazia consultam o mesmo conjunto já ordenado.
+    private Choice[]? filteredComponents;
+    public IEnumerable<Choice> ComponentList => filteredComponents ??= FilterComponents().ToArray();
+
+    private IEnumerable<Choice> FilterComponents()
     {
-        get
-        {
-            IEnumerable<Choice> rows = Components.Concat(staged);
-            if (HasOneDrive) rows = rows.Append(oneDrive);
-            string text = SearchIndex.Normalize(AppFilter.Trim());
-            if (KindIndex == 5) rows = Unconfirmed();
-            if (ShowPromotions) rows = appSettings.Concat(SignInChoices);
-            // Mostrar também a opção condicional ao pesquisar um nome na lista de aplicativos.
-            if (KindIndex == 0 && text.Length > 0 && inventory != null)
+        if (ShowInstalled) return FilterInstalledApps();
+        IEnumerable<Choice> rows = Components.Concat(staged);
+        if (HasOneDrive) rows = rows.Append(oneDrive);
+        string text = SearchIndex.Normalize(AppFilter.Trim());
+        if (KindIndex == 5) rows = Unconfirmed();
+        if (ShowPromotions) rows = appSettings.Concat(SignInChoices);
+        if (KindIndex == 0) rows = rows.Concat(profileApps).Concat(AppCatalogRemainder());
+        return rows.Where(row => Accept(row.Help) && (KindIndex switch
             {
-                var confirmed = Components.Select(row => row.Help.Id).ToHashSet();
-                rows = rows.Concat(firstSignIn.Where(row => row.Item is PackageDefinition app && !confirmed.Contains(app.Id) &&
-                    SearchIndex.Normalize(app.Title).Contains(text, StringComparison.OrdinalIgnoreCase)));
-            }
-            return rows.Where(row => Accept(row.Help) && (KindIndex switch
-                {
-                    1 => row.Group == "Feature",
-                    2 => row.Group == "Capability",
-                    3 => row.Group == "Package",
-                    4 or 5 or Promotions => true,
-                    7 => (row.Group == "Appx" || row == oneDrive) && row.Available,
-                    8 => row.Group == "SystemApps",
-                    9 => row.Group == "Win32" || row == oneDrive,
-                    _ => row.Group is "Appx" or "SystemApps" or "Win32" or "FirstSignIn" || row == oneDrive
-                }) && (text.Length == 0 || SearchIndex.For(row.Help).Contains(text)))
-                .OrderBy(Priority).ThenBy(row => row.Label, StringComparer.CurrentCultureIgnoreCase);
-        }
+                1 => row.Group == "Feature",
+                2 => row.Group == "Capability",
+                3 => row.Group == "Package",
+                4 or 5 or Promotions => true,
+                7 => (row.Group == "Appx" || row == oneDrive) && row.Available,
+                8 => row.Group == "SystemApps",
+                9 => row.Group == "Win32" || row == oneDrive,
+                ImageOnly => row.Group is "Appx" or "SystemApps" or "Win32" || row == oneDrive,
+                StartMenu => row.Group == "Start",
+                _ => row.Group is "Appx" or "SystemApps" or "Win32" or "FirstSignIn" or "Start" or "ProfileApp" || row == oneDrive
+            }) && (text.Length == 0 || MatchesApp(row, text)))
+            .OrderBy(Priority).ThenBy(row => row.Label, StringComparer.CurrentCultureIgnoreCase);
+    }
+
+    private bool MatchesApp(Choice row, string text)
+    {
+        // As descrições de outras fichas podem citar o app buscado nas dependências.
+        // Na visão geral, procure as sugestões por nome, apelido e identidade técnica.
+        return KindIndex == 0 && row.Item is PackageDefinition app
+            ? SearchIndex.For(row.Help).MatchesNameOrKeyword(text) || app.Name.Contains(text, StringComparison.OrdinalIgnoreCase)
+            : SearchIndex.For(row.Help).Contains(text);
     }
 
     partial void OnAppFilterChanged(string value)
     {
+        filteredComponents = null;
         OnPropertyChanged(nameof(ComponentList));
         OnPropertyChanged(nameof(ListMessage));
     }
@@ -149,16 +175,18 @@ public sealed partial class StudioViewModel
 
     private void NotifyInventory()
     {
-        foreach (var name in new[] { nameof(ComponentCount), nameof(InventoryNote), nameof(EditionTitle),
-            nameof(ShowAdvanced), nameof(ShowUnlock), nameof(ShowInventoryList), nameof(ShowInventoryStart),
-            nameof(ListMessage), nameof(CatalogButton), nameof(ShowPromotions), nameof(PromotionsButton), nameof(ShowAppSelection) })
+        foreach (var name in new[] { nameof(ComponentCount), nameof(InventoryNote), nameof(EditionTitle), nameof(ScanAppsLabel),
+            nameof(ShowAdvanced), nameof(ShowUnlock), nameof(ShowPromotionSelection), nameof(ShowInstalled), nameof(ShowImageTools),
+            nameof(ListMessage), nameof(ShowPromotions), nameof(PromotionsButton), nameof(ShowAppSelection) })
             OnPropertyChanged(name);
     }
 
     private void ResetInventory()
     {
+        filteredComponents = null;
         searchRows = null;
         inventory = null;
+        profileApps = [];
         Components.Clear();
         staged.Clear();
         observedExclusions = [];
@@ -169,10 +197,10 @@ public sealed partial class StudioViewModel
         Filter();
     }
 
-    internal void SetInventory(EditionInventory result)
+    internal void SetInventory(EditionInventory result, Component[]? matchedProfile = null)
     {
         // Só reutilizar escolhas da mesma edição e de identidades exatas ainda disponíveis.
-        var previous = Components.Where(c => c.Selected).Select(c => (Component)c.Item)
+        var previous = (matchedProfile ?? Components.Where(c => c.Selected).Select(c => (Component)c.Item))
             .Select(c => (c.Kind, c.Name, c.Active)).ToHashSet();
         var entries = new List<Choice>();
         foreach (var item in result.Components)
@@ -184,12 +212,14 @@ public sealed partial class StudioViewModel
                 help = help with { Title = item.Name.Split('_', 2)[0] };
             entries.Add(new Choice(item, help, item.Kind, hint, Changed)
             {
+                SignInOption = item.Kind == "Appx" ? firstSignInById.GetValueOrDefault(help.Id) : null,
                 Available = !item.Locked && (item.Kind != "Package" || Unlock.Selected)
             });
         }
         var observed = result.Apps.StagedApps.Select(id => ManifestRow(id, false))
             .Concat(result.Apps.SystemApps.Select(id => ManifestRow(id, true)))
-            .Concat(result.Apps.DesktopApps.Select(DesktopRow)).ToArray();
+            .Concat(result.Apps.DesktopApps.Select(DesktopRow))
+            .Concat(result.Apps.StartEntries.Select(StartRow)).ToArray();
 
         // Dois idiomas ou arquiteturas podem compartilhar a mesma ficha e o mesmo título.
         foreach (var group in entries.Concat(observed).GroupBy(c => c.Label, StringComparer.OrdinalIgnoreCase))
@@ -197,11 +227,19 @@ public sealed partial class StudioViewModel
             if (group.Count() < 2) continue;
             foreach (var row in group)
             {
-                var identity = row.Item switch { Component component => component.Name, DesktopApp app => app.Key, _ => (string)row.Item };
+                var identity = row.Item switch
+                {
+                    Component component => component.Name,
+                    DesktopApp app => app.Key,
+                    StartEntry start => start.Identity ?? start.RelativePath,
+                    _ => (string)row.Item
+                };
                 row.SetHint($"{row.Hint}  •  {identity}");
             }
         }
 
+        filteredComponents = null;
+        profileApps = [];
         inventory = result;
         var batching = batch;
         batch = true;
@@ -237,7 +275,8 @@ public sealed partial class StudioViewModel
 
     private void EnsureAppsVisible()
     {
-        if (View != 1 || KindIndex == 5 || ShowPromotions || !HasSource || Primary == null || !Idle || batch || inventory != null) return;
+        if (View != 1 || KindIndex == 5 || ShowPromotions || ShowInstalled || HasProfileApps ||
+            !HasSource || Primary == null || !Idle || batch || inventory != null) return;
         _ = RunAsync("Ler aplicativos da edição", ReadAppsAsync);
     }
 
@@ -270,12 +309,12 @@ public sealed partial class StudioViewModel
         var edition = Primary ?? throw new InvalidOperationException("Abra uma imagem primeiro.");
         var scan = await ScanAsync(edition, false, token, force);
         if (edition != Primary) return;
-        SetInventory(scan with { Other = scan.Other ?? inventory?.Other });
-        ResetAppFilters();
+        if (!AcceptInspection(scan with { Other = scan.Other ?? inventory?.Other }, token)) return;
+        if (force && ShowAdvanced) ResetAppFilters();
     }
 
     [RelayCommand(CanExecute = nameof(Idle))]
-    private Task ScanAppsAsync() => RunAsync("Atualizar aplicativos", token => ReadAppsAsync(token, true));
+    private Task ScanAppsAsync() => RunAsync(ScanAppsLabel, token => ReadAppsAsync(token, !HasProfileApps));
 
     [RelayCommand(CanExecute = nameof(Idle))]
     private Task InspectAsync() => RunAsync("Ler recursos e pacotes", async token =>
@@ -283,7 +322,7 @@ public sealed partial class StudioViewModel
         var edition = Primary ?? throw new InvalidOperationException("Abra uma imagem primeiro.");
         var scan = await ScanAsync(edition, true, token, force: true);
         if (edition != Primary) return;
-        SetInventory(scan);
+        if (!AcceptInspection(scan, token)) return;
         RiskIndex = 0;
         AppFilter = "";
         if (KindIndex is <= 0 or 5) KindIndex = 1;

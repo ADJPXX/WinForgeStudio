@@ -66,6 +66,15 @@ public sealed record ProfileImage(ProfileEdition Primary, ProfileEdition[] Retai
 
 public sealed partial class StudioProfile
 {
+    // A compatibilidade da edição autoriza exibir o pedido do perfil. Só o inventário
+    // da imagem de trabalho autoriza efetivamente remover cada identidade completa.
+    public bool CanDeferAppxInspection(EditionMatch? match) =>
+        Image != null && match is { Primary: { } edition, Warnings.Length: 0 } &&
+        Image.Primary == ProfileEdition.From(edition) &&
+        FirstSignInFamilies.Count == 0 && Components.Count is > 0 and <= 2048 &&
+        Components.All(c => c is { Kind: "Appx", Enable: false } &&
+            DismCommands.IsAppxId(c.Name) && !DismCommands.IsEssential(c.Name));
+
     // A família Appx inclui o identificador do editor. O nome de exibição nunca é um alvo DISM.
     private sealed record AppxIdentity(string Family, string Architecture, string Resource)
     {
@@ -80,9 +89,11 @@ public sealed partial class StudioProfile
     /// <summary>Propõe seleções do inventário atual para revisão. A aplicação ainda exige as identidades exatas.</summary>
     public ComponentMatch MatchComponents(IEnumerable<Component> inventory, bool allowPackages)
     {
+        if (Components.Count == 0) return new([], []);
         var items = inventory.ToArray();
         var exact = items.ToLookup(c => (c.Kind, c.Name));
-        var families = items.Where(c => c.Kind == "Appx")
+        ILookup<string, (Component Item, AppxIdentity? Id)>? families = null;
+        ILookup<string, (Component Item, AppxIdentity? Id)> IndexFamilies() => items.Where(c => c.Kind == "Appx")
             .Select(c => (Item: c, Id: AppxIdentity.Parse(c.Name)))
             .Where(pair => pair.Id != null).ToLookup(pair => pair.Id!.Family, StringComparer.OrdinalIgnoreCase);
         var selected = new List<Component>();
@@ -99,7 +110,7 @@ public sealed partial class StudioProfile
             var target = candidates.FirstOrDefault();
             if (target == null && change.Kind == "Appx" && AppxIdentity.Parse(change.Name) is { } saved)
             {
-                var family = families[saved.Family];
+                var family = (families ??= IndexFamilies())[saved.Family];
                 if (family.Count() > 1)
                 {
                     warnings.Add($"{change.Name} ignorado. Há mais de um pacote para a mesma família Appx.");

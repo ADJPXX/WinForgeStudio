@@ -13,6 +13,7 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
     public IReadOnlyList<string> StagedApps { get; init; } = [];
     public IReadOnlyList<string> SystemApps { get; init; } = [];
     public IReadOnlyList<DesktopApp> DesktopApps { get; init; } = [];
+    public IReadOnlyList<StartEntry> StartEntries { get; init; } = [];
 
     // Somente na inspeção descartável. Um código de saída do DISM não impede examinar
     // arquivos. Cancelamentos, falhas de processos e erros de montagem continuam fatais.
@@ -52,12 +53,14 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
 
         var manifests = ReadManifests(mount, apps, warnings, ct);
         var desktop = DesktopInventory.Read(mount, warnings, ct);
+        var start = StartInventory.Read(mount, warnings, ct);
         ct.ThrowIfCancellationRequested();
         return manifests with
         {
             OneDriveInstallers = installers,
             Warning = warnings.Count == 0 ? null : string.Join(" ", warnings),
-            DesktopApps = desktop
+            DesktopApps = desktop,
+            StartEntries = start
         };
     }
 

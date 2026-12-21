@@ -37,9 +37,9 @@ public sealed class ImageWorkflowTests : IDisposable
                 FailNextOpen = false;
                 throw new InvalidDataException("Mídia incompleta");
             }
-            // Na segunda mídia o antigo índice do Pro agora aponta para o Home.
+            // Na mídia nova mudam a build, a versão do Appx e os índices.
             Source = new(path, "install.wim", "media",
-                newer ? [Home with { Index = 6 }, Pro with { Index = 9 }] : [Home, Pro],
+                newer ? [Home with { Index = 6 }, Pro with { Index = 9, Version = "10.0.26100.2" }] : [Home, Pro],
                 newer ? [Setup with { Index = 1 }, Pe with { Index = 2 }] : [Pe, Setup]);
             return Task.FromResult(Source);
         }
@@ -124,6 +124,64 @@ public sealed class ImageWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task PartialInventoryIsRetriedOnlyForMissingProfileApps()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        var feature = new Component("Feature", "NetFx3", "Disabled", false, "");
+        var profile = new StudioProfile { Components = [new("Appx", Clipchamp, false)] };
+        await profile.SaveAsync(ProfilePath);
+        vm.SetInventory(new EditionInventory(new ImageAppInventory([], [], "DISM indisponível"), [feature]));
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Equal((1, false), Assert.Single(workflow.Session.Reads));
+        Assert.Equal("appx-clipchamp", Assert.Single(vm.Review).Help.Id);
+        Assert.Contains(vm.Components, row => row.Item is Component item && item == feature);
+
+        var confirmed = (Component)vm.Components.Single(row => row.Group == "Appx").Item;
+        vm.SetInventory(new EditionInventory(new ImageAppInventory([confirmed], [], "Aviso Win32"), [feature]));
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Single(workflow.Session.Reads);
+        Assert.Equal("appx-clipchamp", Assert.Single(vm.Review).Help.Id);
+    }
+
+    [Fact]
+    public async Task ImportReplacesProgramsAndIntegrationsInOneNotificationWithWorkingBindings()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        int queueChanges = 0, integrations = 0, inspectors = 0;
+        vm.Queue.CollectionChanged += (_, _) => queueChanges++;
+        vm.Integrations.CollectionChanged += (_, _) => integrations++;
+        vm.PropertyChanged += (_, evt) => { if (evt.PropertyName == nameof(vm.Inspector)) inspectors++; };
+        var profile = new StudioProfile
+        {
+            Apps = vm.SoftwareCatalog.Take(5).Select(item =>
+                new AppReference(item.App.Source, item.App.Sha256, item.App.Arguments)).ToList(),
+            Drivers = [new(directory.FullName, false, true)],
+            Updates = [Path.Combine(directory.FullName, "atualizacao.cab")]
+        };
+        await File.WriteAllTextAsync(profile.Updates[0], "teste");
+        await profile.SaveAsync(ProfilePath);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Equal(1, queueChanges);
+        Assert.Equal(1, integrations);
+        Assert.InRange(inspectors, 1, 2);
+        Assert.Equal(5, vm.Queue.Count);
+        Assert.Equal(2, vm.Integrations.Count);
+        Assert.Equal(7, vm.Review.Count);
+        vm.Queue[1].Arguments = "/quiet";
+        Assert.Contains("/quiet", vm.Inspector.Technical);
+        vm.Integrations[0].ToBoot = true;
+        Assert.Contains(vm.Review, row => row.Help.Technical.Contains("boot.wim"));
+        vm.Queue.RemoveAt(1);
+        Assert.Equal(6, vm.Review.Count);
+    }
+
+    [Fact]
     public async Task PromotionChoicesWorkWithoutTheAppInDismAndSurviveJsonAndBuild()
     {
         await using (var workflow = new Workflow(ProfilePath))
@@ -131,7 +189,7 @@ public sealed class ImageWorkflowTests : IDisposable
             var vm = workflow.Model;
             vm.Page = 1;
             vm.TogglePromotionsCommand.Execute(null);
-            Assert.True(vm.ShowInventoryList);
+            Assert.NotEmpty(vm.ComponentList);
             Assert.True(vm.ShowPromotions);
             workflow.Dialogs.Answers.Enqueue(false);
             vm.SelectPromotionsCommand.Execute(null);
@@ -274,6 +332,141 @@ public sealed class ImageWorkflowTests : IDisposable
         Assert.Equal(3, workflow.Session.Reads.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExactAppxProfileCanBeReviewedEditedSavedAndBuiltWithoutAnInspectionMount(bool openFirst)
+    {
+        var saved = new StudioProfile
+        {
+            Image = ProfileImage.Capture(Pro, [Pro], Pe),
+            Tweaks = { [OneDrive] = 0 },
+            Components = [new("Appx", Copilot, false), new("Appx", Clipchamp, false)]
+        };
+        await saved.SaveAsync(ProfilePath);
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        if (openFirst) await vm.OpenCommand.ExecuteAsync(null);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Equal(Pro, vm.Primary?.Data);
+        Assert.True(vm.HasPendingRemovals);
+        Assert.Equal(3, vm.Review.Count);
+        Assert.Empty(vm.Components);
+        Assert.Empty(workflow.Session.Reads);
+        Assert.Contains(vm.Log.Snapshot(), line => line.Contains("sem montar a imagem"));
+        var result = Assert.Single(vm.Review, row => row.Help.Id == "appx-clipchamp");
+        Assert.Contains("a conferir", result.Section);
+        vm.GoToCommand.Execute(result);
+        var pending = Assert.Single(vm.ComponentList, c => c.Help.Id == "appx-clipchamp");
+        Assert.Equal(new[] { "WhatsApp", "Adobe Express", "LinkedIn", "Spotify" },
+            vm.ComponentList.Take(4).Select(c => c.Label));
+        Assert.True(pending.Selected);
+        Assert.Equal("ProfileApp", pending.Group);
+        Assert.Contains(Clipchamp, pending.Help.Technical);
+        pending.Selected = false;
+        Assert.Equal(2, vm.Review.Count);
+        vm.KindIndex = 7;
+        Assert.Empty(vm.ComponentList);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(Copilot, Assert.Single((await StudioProfile.LoadAsync(ProfilePath)).Components).Name);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.GenerateCommand.ExecuteAsync("iso");
+        Assert.Contains("Conferir apps", workflow.Dialogs.Questions.Last());
+        var request = Assert.Single(workflow.Session.Builds);
+        Assert.Equal(Pro.Index, request.Primary);
+        Assert.Equal(new ComponentChange("Appx", Copilot, false), Assert.Single(request.Profile.Components));
+        Assert.Empty(request.Profile.FirstSignInApps);
+        Assert.Empty(workflow.Session.Reads);
+    }
+
+    [Fact]
+    public async Task SameBuildWithDifferentAppVersionRequiresConsentAndPreservesThePlanOnRefusal()
+    {
+        await new StudioProfile
+        {
+            Image = ProfileImage.Capture(Pro, [Pro], Pe),
+            Components = [new("Appx", NewCopilot, false), new("Appx", Staged, false)]
+        }.SaveAsync(ProfilePath);
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Empty(workflow.Session.Reads);
+        workflow.Dialogs.Answers.Enqueue(false);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Contains(NewCopilot, workflow.Dialogs.Questions.Last());
+        Assert.Contains(Copilot, workflow.Dialogs.Questions.Last());
+        Assert.Contains(Staged, workflow.Dialogs.Questions.Last());
+        Assert.True(vm.HasPendingRemovals);
+        Assert.Equal(2, vm.Review.Count);
+        Assert.Empty(vm.Components);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(NewCopilot, (await StudioProfile.LoadAsync(ProfilePath)).Components[0].Name);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Equal((Pro.Index, false), Assert.Single(workflow.Session.Reads));
+        Assert.False(vm.HasProfileApps);
+        Assert.Single(vm.Review);
+        Assert.Equal(Copilot, ((Component)Assert.Single(vm.Components, c => c.Selected).Item).Name);
+    }
+
+    [Fact]
+    public async Task PendingAppsAreScopedToOneEditionAndClearedWhenTheProfileIsReplaced()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        var saved = new StudioProfile
+        {
+            Image = ProfileImage.Capture(Pro, [Pro], Setup),
+            Components = [new("Appx", Copilot, false)]
+        };
+        await saved.SaveAsync(ProfilePath);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.True(vm.HasProfileApps);
+        vm.Primary = vm.Editions.Single(e => e.Data == Home);
+        Assert.False(vm.HasProfileApps);
+        Assert.Empty(vm.Review);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.True(vm.HasProfileApps);
+        await new StudioProfile { Tweaks = { [OneDrive] = 0 } }.SaveAsync(ProfilePath);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(vm.HasProfileApps);
+        Assert.Equal(OneDrive, Assert.Single(vm.Review).Help.Id);
+        Assert.Empty(workflow.Session.Reads);
+    }
+
+    [Fact]
+    public async Task ExplicitInspectionOfAQuickProfileUsesExactSelectionAndReusesPrivateInventory()
+    {
+        var saved = new StudioProfile
+        {
+            Image = ProfileImage.Capture(Pro, [Pro], Setup),
+            Components = [new("Appx", Copilot, false), new("Appx", Clipchamp, false)]
+        };
+        await saved.SaveAsync(ProfilePath);
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        vm.Page = 1;
+        Assert.Empty(workflow.Session.Reads);
+        vm.ComponentList.Single(c => c.Help.Id == "appx-clipchamp").Selected = false;
+        await vm.InspectCommand.ExecuteAsync(null);
+        Assert.False(vm.HasProfileApps);
+        Assert.Equal("appx-microsoft-copilot", Assert.Single(vm.Review).Help.Id);
+        vm.Page = 0;
+        vm.Primary = vm.Editions.Single(e => e.Data == Home);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(vm.HasProfileApps);
+        Assert.Equal(2, vm.Components.Count(c => c.Selected));
+        Assert.Equal((Pro.Index, true), Assert.Single(workflow.Session.Reads));
+    }
+
     [Fact]
     public async Task ProfileWithOnlySettingsDoesNotRequireAppInventory()
     {
@@ -299,6 +492,8 @@ public sealed class ImageWorkflowTests : IDisposable
         await vm.OpenCommand.ExecuteAsync(null);
         Assert.Equal(Home, vm.Primary?.Data);
         Assert.Equal((1, false), Assert.Single(workflow.Session.Reads));
+        Assert.Equal(new[] { "WhatsApp", "Adobe Express", "LinkedIn", "Spotify" },
+            vm.ComponentList.Take(4).Select(c => c.Label));
         Assert.DoesNotContain(vm.ComponentList, row => row.Help.Id == OneDrive);
         vm.AppFilter = "clipchamp";
         Assert.Single(vm.ComponentList).Selected = true;
@@ -308,6 +503,8 @@ public sealed class ImageWorkflowTests : IDisposable
         Assert.False(vm.Unlock.Selected);
         Assert.Empty(vm.Review);
         Assert.Empty(vm.AppFilter);
+        Assert.Contains(vm.ComponentList, row => row.Label == "Adobe Express");
+        vm.KindIndex = 10;
         Assert.Equal(new[] { "appx-microsoft-copilot", OneDrive, "appx-clipchamp" },
             vm.ComponentList.Take(3).Select(c => c.Help.Id));
         Assert.Contains("SysWOW64", vm.ComponentList.Single(c => c.Help.Id == OneDrive).Hint);

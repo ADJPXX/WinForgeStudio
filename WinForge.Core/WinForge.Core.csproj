@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <EmbeddedResource Include="..\Export-WinForgeApps.ps1" LogicalName="Export-WinForgeApps.ps1" />
     <ProjectReference Include="..\WinForge.KnowledgeBase\WinForge.KnowledgeBase.csproj" />
   </ItemGroup>
 </Project>

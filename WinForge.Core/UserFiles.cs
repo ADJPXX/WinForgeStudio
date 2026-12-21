@@ -31,7 +31,22 @@ public static class UserFiles
         }, ct);
     }
 
-    internal static async Task ReplaceAsync(string full, Func<Stream, CancellationToken, Task> write, CancellationToken ct)
+    public static Task SaveInventoryScriptAsync(string path, CancellationToken ct)
+    {
+        string full = Path.GetFullPath(path);
+        if (!Path.GetExtension(full).Equals(".ps1", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Escolha um arquivo novo com a extensão .ps1.");
+        ValidatePath(full);
+        return ReplaceAsync(full, async (stream, token) =>
+        {
+            using var script = typeof(UserFiles).Assembly.GetManifestResourceStream("Export-WinForgeApps.ps1")
+                ?? throw new InvalidDataException("O script de inventário está ausente desta compilação.");
+            await script.CopyToAsync(stream, token).ConfigureAwait(false);
+        }, ct, overwrite: false);
+    }
+
+    internal static async Task ReplaceAsync(string full, Func<Stream, CancellationToken, Task> write, CancellationToken ct,
+        bool overwrite = true)
     {
         ct.ThrowIfCancellationRequested();
         string temp = Path.Combine(Path.GetDirectoryName(full)!, $".winforge-{Guid.NewGuid():N}.tmp");
@@ -47,7 +62,7 @@ public static class UserFiles
                 await file.FlushAsync(ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
-            File.Move(temp, full, overwrite: true);
+            File.Move(temp, full, overwrite);
             pending = false;
         }
         catch (Exception ex) { failure = ex; throw; }

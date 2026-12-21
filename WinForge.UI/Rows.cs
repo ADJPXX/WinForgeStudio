@@ -20,7 +20,9 @@ public sealed partial class Choice : ObservableObject, IGuide
         OnPropertyChanged(nameof(Hint));
     }
     public string Group { get; }
-    public string Label => Help.Title;
+    public Choice? SignInOption { get; init; }
+    public bool InformationOnly => Group is "Installed" or "Start";
+    public string Label => Group == "FirstSignIn" && Item is PackageDefinition app ? app.Title : Help.Title;
     public string[] Modes { get; } = ["Automático", "Manual", "Desativado"];
     public bool IsService => Item is TweakDefinition { Service: not null };
     [ObservableProperty] private bool selected;

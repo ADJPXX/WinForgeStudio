@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Principal;
@@ -54,7 +55,7 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
         return path;
     }
 
-    private static string Vacant(string path)
+    internal static string ValidateDestination(string path)
     {
         path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         string name = Path.GetFileName(path);
@@ -62,6 +63,12 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
             name.EndsWith('.') || name.EndsWith(' '))
             throw new ArgumentException("Escolha um nome de destino válido, sem fluxo de dados alternativo.", nameof(path));
         if (Path.Exists(path)) throw new IOException($"O destino já existe. Selecione um caminho novo. {path}");
+        return path;
+    }
+
+    private static string Vacant(string path)
+    {
+        path = ValidateDestination(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new ArgumentException("Destino inválido."));
         return path;
     }
@@ -100,6 +107,49 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
     private Task<string> DismAsync(string stage, CancellationToken ct, params string[] args) =>
         ExecuteAsync(Path.Combine(Environment.SystemDirectory, "dism.exe"), ["/English", ..args], stage, ct);
 
+    internal static double? ReadPercentage(string line)
+    {
+        // A maior parte das linhas de /Get-* contém metadados, sem indicação de progresso.
+        if (!line.Contains('%')) return null;
+        var percent = Percentage.Match(line);
+        return percent.Success && double.TryParse(percent.Groups[1].Value.Replace(',', '.'),
+            NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double value)
+            ? Math.Clamp(value, 0, 100) : null;
+    }
+
+    internal static string CommandErrorTail(string stdout, string stderr)
+    {
+        // O inventário pode ter milhões de caracteres. Ler de trás para a frente
+        // reserva espaço para o diagnóstico de stderr sem copiar a listagem inteira.
+        const int maxLines = 8;
+        int remaining = 4096;
+        var lines = new List<string>(maxLines);
+        void Collect(string output)
+        {
+            var text = output.AsSpan();
+            while (remaining > 0 && lines.Count < maxLines)
+            {
+                text = text.TrimEnd("\r\n");
+                if (text.IsEmpty) break;
+                int start = Math.Max(0, text.Length - remaining);
+                start += text[start..].LastIndexOfAny('\r', '\n') + 1;
+                if (char.IsLowSurrogate(text[start])) start++;
+                if (start == text.Length) break;
+                lines.Add(text[start..].ToString());
+                remaining -= text.Length - start + Environment.NewLine.Length;
+                text = text[..start];
+            }
+        }
+        Collect(stderr);
+        Collect(stdout);
+        lines.Reverse();
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    internal MountProgress? WatchMount(string[] args, string stage, CancellationToken ct, TimeProvider? clock = null) =>
+        progress != null && args is ["/English", "/Mount-Image" or "/Unmount-Image", ..]
+            ? new MountProgress(stage, Report, ct, clock ?? TimeProvider.System) : null;
+
     private async Task<string> ExecuteAsync(
         string path, string[] args, string stage, CancellationToken ct, string? workingDir = null,
         MountProcessLifetime? mountLifetime = null)
@@ -111,33 +161,36 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
         bool registry = Paths.Equals(tool, "reg.exe");
         bool listing = dism && args.Any(a => a.StartsWith("/Get-", StringComparison.OrdinalIgnoreCase));
         Report(stage, registry ? "reg.exe • Registro offline" : $"{tool} {string.Join(" ", args)}", 0);
+        var monitor = dism ? WatchMount(args, stage, ct) : null;
         void OnLine(string line, bool errors)
         {
             if (registry || string.IsNullOrWhiteSpace(line)) return;
-            Match percent = Percentage.Match(line);
-            if (percent.Success && double.TryParse(percent.Groups[1].Value.Replace(',', '.'),
-                    NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double value))
-                Report(stage, line.Trim(), Math.Clamp(value, 0, 100));
-            else if (errors || !listing) Report(stage, line.Trim());
+            double? percent = ReadPercentage(line);
+            if (monitor != null) monitor.Output(line.Trim(), percent);
+            else if (percent.HasValue || errors || !listing) Report(stage, line.Trim(), percent);
         }
 
         // Limites também valem para operações de recuperação sem cancelamento interativo.
         bool recovery = dism && args.Any(arg => arg is "/Discard" or "/Cleanup-Wim" or "/Cleanup-Mountpoints" or "/Remount-Image");
         TimeSpan timeout = registry ? TimeSpan.FromSeconds(45) : recovery ? TimeSpan.FromMinutes(10) :
             listing ? TimeSpan.FromMinutes(15) : TimeSpan.FromHours(4);
-        var (code, stdout, stderr) = await ProcessRunner.RunAsync(path, args, ct, timeout, OnLine, workingDir,
-            captureOutput: listing, mountLifetime: mountLifetime).ConfigureAwait(false);
+        long started = Stopwatch.GetTimestamp();
+        ProcessResult result;
+        using (monitor)
+            result = await ProcessRunner.RunAsync(path, args, ct, timeout, OnLine, workingDir,
+                captureOutput: listing, mountLifetime: mountLifetime).ConfigureAwait(false);
+        var (code, stdout, stderr) = result;
+        string elapsed = $"{Stopwatch.GetElapsedTime(started).TotalSeconds:N2} s";
         if (code != 0 && !(dism && code == 3010))
         {
-            string tail = string.Join(Environment.NewLine,
-                (stdout + stderr).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).TakeLast(8));
-            string error = $"{stage} • {tool} retornou {code} (0x{code:X8}). {tail}".TrimEnd();
+            string tail = CommandErrorTail(stdout, stderr);
+            string error = $"{stage} • {tool} retornou {code} (0x{code:X8}) após {elapsed}. {tail}".TrimEnd();
             if (dism && args.Contains("/Get-ProvisionedAppxPackages"))
                 throw new AppxQueryException(error, code);
             if (dism) throw new DismFailure(error, code);
             throw new InvalidOperationException(error);
         }
-        Report(stage, code == 3010 ? "Concluído com reinicialização pendente na imagem." : "Concluído.", 100);
+        Report(stage, $"Concluído em {elapsed}." + (code == 3010 ? " Reinicialização pendente na imagem." : ""), 100);
         return stdout;
     }
 }

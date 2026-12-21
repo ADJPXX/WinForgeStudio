@@ -67,14 +67,21 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
 
     public ValueTask DisposeAsync() => disk?.DisposeAsync() ?? ValueTask.CompletedTask;
 
-    private readonly System.Windows.Threading.Dispatcher? dispatcher = Application.Current?.Dispatcher;
+    public ConsoleModel() : this(Application.Current?.Dispatcher) { }
+    internal ConsoleModel(System.Windows.Threading.Dispatcher? dispatcher) => this.dispatcher = dispatcher;
+    private readonly System.Windows.Threading.Dispatcher? dispatcher;
+    private const int DisplayLimit = 600;
     private readonly object sync = new();
-    private readonly Queue<(MediaProgress Item, string Line)> pending = new();
+    private readonly Queue<string> pending = new();
+    private MediaProgress? latest;
+    private bool pendingUnknown;
+    private double pendingPercent;
     private readonly Queue<string> entries = new();
     private int characters;
     private long omitted;
     private bool scheduled;
-    public ObservableCollection<string> Lines { get; } = [];
+    private readonly BatchCollection<string> lines = [];
+    public ObservableCollection<string> Lines => lines;
     [ObservableProperty] private string stage = "Pronto";
     [ObservableProperty] private string message = "Nenhuma operação em andamento";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Percentage))] private double percent;
@@ -99,10 +106,21 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
                 characters -= entries.Dequeue().Length;
                 omitted++;
             }
-            if (dispatcher == null) { Append(value, line); return; }
+            // Manter a última porcentagem da etapa mesmo quando o início do lote
+            // já saiu da janela visível de 600 linhas.
+            if (value.Stage != latest?.Stage || value.Percent.HasValue) pendingUnknown = !value.Percent.HasValue;
+            if (value.Percent is double percentage) pendingPercent = percentage;
+            latest = value;
+            if (dispatcher == null)
+            {
+                Publish(value, pendingUnknown, pendingPercent);
+                Lines.Add(line);
+                if (Lines.Count > DisplayLimit) Lines.RemoveAt(0);
+                return;
+            }
             if (dispatcher.HasShutdownStarted) return;
-            if (pending.Count == 600) pending.Dequeue();
-            pending.Enqueue((value, line));
+            if (pending.Count == DisplayLimit) pending.Dequeue();
+            pending.Enqueue(line);
             if (scheduled) return;
             scheduled = true;
         }
@@ -111,26 +129,29 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
 
     private void Drain()
     {
-        for (int count = 0; count < 64; count++)
+        string[] batch;
+        MediaProgress item;
+        bool indeterminate;
+        double percentage;
+        lock (sync)
         {
-            (MediaProgress Item, string Line) next;
-            lock (sync)
-            {
-                if (!pending.TryDequeue(out next)) { scheduled = false; return; }
-            }
-            Append(next.Item, next.Line);
+            batch = pending.ToArray();
+            pending.Clear();
+            item = latest!;
+            indeterminate = pendingUnknown;
+            percentage = pendingPercent;
+            scheduled = false;
         }
-        dispatcher!.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, Drain);
+        Publish(item, indeterminate, percentage);
+        lines.AppendLast(batch, DisplayLimit);
     }
 
-    private void Append(MediaProgress item, string line)
+    private void Publish(MediaProgress item, bool indeterminate, double percentage)
     {
-        if (item.Stage != Stage || item.Percent.HasValue) Unknown = !item.Percent.HasValue;
+        Unknown = indeterminate;
         Stage = item.Stage;
-        if (item.Percent is double p) Percent = p;
+        Percent = percentage;
         Message = item.Message;
-        Lines.Add(line);
-        if (Lines.Count > 600) Lines.RemoveAt(0);
     }
 
     internal string[] Snapshot()
@@ -146,6 +167,37 @@ public sealed partial class StudioViewModel
     private readonly IRecoveryPreferences recoveryPreferences;
     public bool AutomaticRecoveryEnabled => session.Recovery.Enabled;
     public string RecoveryState => AutomaticRecoveryEnabled ? "Ativada" : "Desativada";
+    private bool checkingMounts;
+    public bool CleanupPending => !checkingMounts && session.Recovery.LastCheck == MountCheck.Pending;
+    public string CleanupStatus => checkingMounts ? "Verificando montagens…" : session.Recovery.LastCheck switch
+    {
+        MountCheck.Pending => "Verificação pendente. Consulte o log.",
+        MountCheck.Isolated => "Resíduos isolados. Caminho no log.",
+        MountCheck.Recovered => "Montagens recuperadas.",
+        MountCheck.Clear => "Nenhuma montagem pendente.",
+        _ => "Montagens ainda não verificadas."
+    };
+
+    private void NotifyCleanup()
+    {
+        OnPropertyChanged(nameof(CleanupStatus));
+        OnPropertyChanged(nameof(CleanupPending));
+    }
+
+    private async Task CheckMountsAsync(bool manual, CancellationToken token)
+    {
+        checkingMounts = true;
+        NotifyCleanup();
+        try
+        {
+            await Task.Run(() => manual ? session.RecoverOrphansAsync(token) : session.InitializeAsync(token), token);
+        }
+        finally
+        {
+            checkingMounts = false;
+            NotifyCleanup();
+        }
+    }
     private CancellationTokenSource? active;
     private Task? shutdown;
     private volatile bool closing;
@@ -163,6 +215,8 @@ public sealed partial class StudioViewModel
         OpenCommand.NotifyCanExecuteChanged();
         InspectCommand.NotifyCanExecuteChanged();
         ScanAppsCommand.NotifyCanExecuteChanged();
+        LoadInstalledAppsCommand.NotifyCanExecuteChanged();
+        SaveInventoryScriptCommand.NotifyCanExecuteChanged();
         SelectPromotionsCommand.NotifyCanExecuteChanged();
         SelectFilteredAppsCommand.NotifyCanExecuteChanged();
         GenerateCommand.NotifyCanExecuteChanged();
@@ -192,7 +246,7 @@ public sealed partial class StudioViewModel
             Log.Report(new("Aviso", "Preferência de recuperação indisponível. " + ex.Message));
             Log.Expanded = true;
         }
-        await Task.Run(() => session.InitializeAsync(token), token);
+        await CheckMountsAsync(false, token);
     });
 
     [RelayCommand(CanExecute = nameof(Idle))]
@@ -206,6 +260,8 @@ public sealed partial class StudioViewModel
             token.ThrowIfCancellationRequested();
             await recoveryPreferences.SaveAsync(next);
             ApplyRecoveryPreference(next);
+            if (next && session.Recovery.LastCheck == MountCheck.Pending)
+                await CheckMountsAsync(false, token);
         });
     }
 
@@ -214,8 +270,11 @@ public sealed partial class StudioViewModel
     {
         if (!Idle) return Task.CompletedTask;
         Inspector = Guide.Recovery;
-        Log.Expanded = true;
-        return RunAsync("Recuperar montagens", token => Task.Run(() => session.RecoverOrphansAsync(token), token));
+        return RunAsync("Limpar montagens", async token =>
+        {
+            await CheckMountsAsync(true, token);
+            if (session.Recovery.LastCheck == MountCheck.Isolated) Log.Expanded = true;
+        });
     }
 
     [RelayCommand(CanExecute = nameof(Idle))]
@@ -250,13 +309,17 @@ public sealed partial class StudioViewModel
             }
             catch (Exception ex)
             {
-                string message = ex.Message;
-                if (setup.Password.Length > 0) message = message.Replace(setup.Password, "[oculto]");
+                string Redact(string text) => setup.Password.Length == 0 ? text : text.Replace(setup.Password, "[oculto]");
+                string message = Redact(ex.Message);
                 Log.RecordError(ex);
                 if (ex is AggregateException group)
-                    foreach (var cause in group.Flatten().InnerExceptions)
-                        Log.Report(new("Detalhe da falha", setup.Password.Length == 0 ? cause.Message :
-                            cause.Message.Replace(setup.Password, "[oculto]"), 0));
+                {
+                    var causes = group.Flatten().InnerExceptions;
+                    var details = causes.Select(cause => Redact(cause.Message)).Distinct().ToArray();
+                    foreach (string detail in details) Log.Report(new("Detalhe da falha", detail, 0));
+                    if (details.Length < causes.Count || session.Recovery.LastCheck == MountCheck.Pending)
+                        message = string.Join("\n\n", details.Take(3));
+                }
                 Log.Report(new("Falha", $"{title} após {timer.Elapsed.TotalSeconds:N1} s • {message}", 0));
                 Log.Expanded = true;
                 if (!closing) dialogs.Alert(message + LogLocation());
@@ -267,6 +330,7 @@ public sealed partial class StudioViewModel
             active = null;
             busy = closing;
             operation.Release();
+            NotifyCleanup();
             NotifyOperations();
             if (!closing) Refresh();
         }

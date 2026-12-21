@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using WinForge.KnowledgeBase;
 
 namespace WinForge.Core;
 
@@ -12,33 +13,44 @@ internal static class DesktopInventory
 
     internal static IReadOnlyList<DesktopApp> Read(string mount, List<string> warnings, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
         List<DesktopApp> apps = [];
-        try
-        {
-            var path = OfflineRegistry.VerifiedPath(mount, @"Windows\System32\config\SOFTWARE");
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.RandomAccess);
-            var reader = new HiveReader(file, ct);
-            var root = reader.Root();
-            foreach (var branch in new[] { Uninstall, @"WOW6432Node\" + Uninstall })
-            {
-                try { reader.Scan(root, branch, apps); }
-                catch (InvalidDataException ex)
-                {
-                    warnings.Add($"Leitura parcial de SOFTWARE\\{branch}. {ex.Message}");
-                }
-            }
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            // Algumas imagens reduzidas não têm a hive SOFTWARE.
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-        {
-            warnings.Add($"Falha ao consultar os programas de desktop na hive SOFTWARE da imagem. {ex.Message}");
-        }
+        ReadHive(Hive.Software, "SOFTWARE", "");
+        ReadHive(Hive.User, @"Users\Default\NTUSER.DAT", @"Software\");
         ct.ThrowIfCancellationRequested();
         return apps.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+        void ReadHive(Hive hive, string origin, string prefix)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var path = OfflineRegistry.VerifiedPath(mount, OfflineRegistry.HiveFile(hive));
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.RandomAccess);
+                var reader = new HiveReader(file, ct);
+                var root = reader.Root();
+                foreach (var branch in new[] { prefix + Uninstall, prefix + @"WOW6432Node\" + Uninstall })
+                {
+                    try
+                    {
+                        int damaged = reader.Scan(root, origin, branch, apps);
+                        if (damaged > 0)
+                            warnings.Add($@"Leitura parcial de {origin}\{branch}. Dados inválidos em {damaged} entrada(s).");
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        warnings.Add($@"Leitura parcial de {origin}\{branch}. {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Uma imagem reduzida pode não ter uma das hives. Consulte a outra separadamente.
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                warnings.Add($"Falha ao consultar os programas de desktop na hive {origin} da imagem. {ex.Message}");
+            }
+        }
     }
 
     // RegLoadAppKey exige permissões uniformes na hive, o que não é garantido em SOFTWARE.
@@ -142,22 +154,43 @@ internal static class DesktopInventory
             }
         }
 
-        internal void Scan(byte[] root, string branch, List<DesktopApp> apps)
+        internal int Scan(byte[] root, string origin, string branch, List<DesktopApp> apps)
         {
             var key = root;
             foreach (string part in branch.Split('\\'))
             {
                 key = Subkeys(key).FirstOrDefault(k => part.Equals(k.Name, StringComparison.OrdinalIgnoreCase)).Node;
-                if (key is null) return;
+                if (key is null) return 0;
             }
+            int damaged = 0;
             foreach (var (subkey, product) in Subkeys(key))
             {
-                int count = Int(product, 36);
-                if (count == 0) continue;
-                Require(count > 0 && count <= 4096);
-                var offsets = Cell(Int(product, 40), count * 4);
-                string name = "", publisher = "", version = "";
-                for (int i = 0; i < count; i++)
+                try
+                {
+                    var (app, incomplete) = ReadProduct(product, $@"{origin}\{branch}\{subkey}");
+                    if (app != null) apps.Add(app);
+                    if (incomplete) damaged++;
+                }
+                catch (InvalidDataException) when (remainingCells >= 0 && remainingBytes >= 0)
+                {
+                    // Uma lista de valores corrompida não invalida os demais produtos.
+                    damaged++;
+                }
+            }
+            return damaged;
+        }
+
+        private (DesktopApp? App, bool Incomplete) ReadProduct(byte[] product, string path)
+        {
+            int count = Int(product, 36);
+            if (count == 0) return (null, false);
+            Require(count > 0 && count <= 4096);
+            var offsets = Cell(Int(product, 40), count * 4);
+            string name = "", publisher = "", version = "";
+            bool incomplete = false;
+            for (int i = 0; i < count; i++)
+            {
+                try
                 {
                     var value = Cell(Int(offsets, i * 4), 20);
                     Require(value.AsSpan().StartsWith("vk"u8));
@@ -169,9 +202,13 @@ internal static class DesktopInventory
                         case "DISPLAYVERSION": version = Text(value); break;
                     }
                 }
-                if (name.Length > 0)
-                    apps.Add(new(name, publisher, version, $@"SOFTWARE\{branch}\{subkey}"));
+                catch (InvalidDataException) when (remainingCells >= 0 && remainingBytes >= 0)
+                {
+                    // Preserve um DisplayName válido mesmo se a versão ou o fornecedor falhar.
+                    incomplete = true;
+                }
             }
+            return (name.Length > 0 ? new DesktopApp(name, publisher, version, path) : null, incomplete);
         }
 
         private string Text(byte[] value)

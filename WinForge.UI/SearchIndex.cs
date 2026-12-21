@@ -23,6 +23,9 @@ internal sealed class SearchIndex
     internal static SearchIndex For(Help help) => Index.GetValue(help, static h => new SearchIndex(h));
     internal bool Contains(string query) => text.Contains(query, StringComparison.OrdinalIgnoreCase);
     internal bool StartsWith(string query) => title.StartsWith(query, StringComparison.OrdinalIgnoreCase);
+    internal bool MatchesNameOrKeyword(string query) =>
+        title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        keywords.Any(word => word.Contains(query, StringComparison.OrdinalIgnoreCase));
 
     internal bool IsKeyword(string query)
     {

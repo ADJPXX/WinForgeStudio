@@ -9,6 +9,7 @@ public sealed partial class StudioViewModel
     private const int Promotions = 6;
     private readonly Choice[] appSettings;
     private readonly Choice[] firstSignIn;
+    private readonly Dictionary<string, Choice> firstSignInById;
     private Choice[] observedExclusions = [];
     private IEnumerable<Choice> SignInChoices => firstSignIn.Concat(observedExclusions);
     private static readonly string[] Suggestions = ["appx-whatsapp", "appx-adobe-express", "appx-linkedin", "appx-spotify"];
@@ -31,8 +32,10 @@ public sealed partial class StudioViewModel
                 $"Nome exato • {app.Name}\nRemove-AppxPackage -Package $app.PackageFullName\n" +
                 "Preserva frameworks, recursos e itens não removíveis.\nLog • %LOCALAPPDATA%\\WinForge-Apps.log"
         };
-        return new Choice(app, help, "FirstSignIn", "Se encontrado  •  Imagem e primeiro acesso", Changed);
+        return new Choice(app, help, "FirstSignIn", ConditionalHint, Changed);
     }
+
+    private const string ConditionalHint = "Catálogo  •  Se encontrado na ISO ou no primeiro acesso";
 
     private void UpdateExclusionHints()
     {
@@ -41,7 +44,7 @@ public sealed partial class StudioViewModel
         {
             string id = ((PackageDefinition)row.Item).Id;
             row.SetHint(detected.Contains(id) ? "Provisionado  •  Remover da imagem e conferir no primeiro acesso" :
-                "Se encontrado  •  Imagem e primeiro acesso");
+                ConditionalHint);
         }
     }
 
@@ -98,7 +101,7 @@ public sealed partial class StudioViewModel
             .Concat(appSettings.Where(c => c.Help.Id == "priv-reduce-promoted-apps" ||
                 includeLayout && c.Help.Id == "ui-minimal-start-pins")).ToArray();
         if (!dialogs.Confirm("Adicionar estas escolhas ao plano?\n\n• " +
-            string.Join("\n• ", rows.Select(c => c.Label)) +
+            string.Join("\n• ", rows.Select(c => c.Help.Title)) +
             "\n\nA remoção verifica o provisionamento e usa o PowerShell uma vez por nova conta. " +
             (includeLayout ? "O layout substitui todos os fixados iniciais nas edições compatíveis. " : "") +
             "Você pode desmarcar qualquer item antes de gerar a imagem.")) return;
@@ -130,7 +133,29 @@ public sealed partial class StudioViewModel
             Technical = location + "\nSomente leitura. Nenhum comando DISM será gerado a partir de um manifesto."
         };
         return new Choice(identity, help, system ? "SystemApps" : "Appx",
-            system ? "SystemApps  •  Protegido" : "Apenas arquivos  •  Somente leitura", Changed) { Available = false };
+            system ? "SystemApps  •  Protegido" : "Apenas arquivos  •  Somente leitura", Changed)
+        {
+            Available = false,
+            SignInOption = system ? null : firstSignInById.GetValueOrDefault(help.Id)
+        };
+    }
+
+    private static readonly Dictionary<string, PackageDefinition> KnownAppNames = Catalog.Packages
+        .Where(app => app.Kind == "Appx").ToDictionary(app => app.Name, StringComparer.OrdinalIgnoreCase);
+
+    private Choice StartRow(StartEntry entry)
+    {
+        bool pin = entry.Identity != null;
+        string origin = pin ? "Fixado no layout" : "Atalho do Iniciar";
+        string title = pin && KnownAppNames.TryGetValue(entry.Name, out var app) ? app.Title : entry.Name;
+        var help = new Help(title, "Menu Iniciar",
+            pin ? "O layout da edição contém uma referência a este item. Ele pode abrir um app, um site ou uma oferta de instalação."
+                : "O menu Iniciar da imagem contém um atalho com este nome. O WinForge lê o nome do arquivo sem abrir o destino.",
+            "Permite distinguir os ícones que podem aparecer em contas novas dos pacotes provisionados. Veja as opções de layout em Iniciar e promoções.",
+            "Um ícone não comprova a instalação. Alterar o layout pode afetar outros fixados. Esta entrada é apenas informativa e não executa uma desinstalação.",
+            Risk.Safe, entry.RelativePath + (pin ? "\nDestino declarado • " + entry.Identity : "") +
+                "\nSomente leitura. Nenhum destino é executado.");
+        return new Choice(entry, help, "Start", origin + "  •  Somente leitura", Changed) { Available = false };
     }
 
     private Choice DesktopRow(DesktopApp app)

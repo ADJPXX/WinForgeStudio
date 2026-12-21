@@ -58,23 +58,23 @@ public class ViewModelTests
     }
 
     [Fact]
-    public void AppCatalogIsReadOnlyAndReplacesEmptyStateUntilClosed()
+    public void AppsShowFirstSignInChoicesImmediatelyAndKeepReferenceModeReadOnly()
     {
         var vm = NewModel();
         vm.NavigateCommand.Execute("1");
-        Assert.True(vm.ShowInventoryStart);
-        Assert.False(vm.ShowInventoryList);
+        Assert.Equal(new[] { "WhatsApp", "Adobe Express", "LinkedIn", "Spotify" },
+            vm.ComponentList.Take(4).Select(c => c.Label));
+        Assert.All(vm.ComponentList.Take(4), c => Assert.True(c.Available));
+        Assert.Contains("Abra uma imagem", vm.ListMessage);
         var changes = new List<string?>();
         vm.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
-        vm.ToggleCatalogCommand.Execute(null);
-        Assert.Contains(nameof(vm.ShowInventoryStart), changes);
-        Assert.Contains(nameof(vm.ShowInventoryList), changes);
-        Assert.False(vm.ShowInventoryStart);
-        Assert.True(vm.ShowInventoryList);
+        vm.KindIndex = 5;
+        Assert.Contains(nameof(vm.ComponentList), changes);
+        Assert.Contains(nameof(vm.ListMessage), changes);
         Assert.NotEmpty(vm.ComponentList);
         Assert.All(vm.ComponentList, c => Assert.False(c.Available));
-        vm.ToggleCatalogCommand.Execute(null);
-        Assert.True(vm.ShowInventoryStart);
+        vm.KindIndex = 0;
+        Assert.Equal("WhatsApp", vm.ComponentList.First().Label);
         Assert.Empty(vm.Review);
     }
 
@@ -148,6 +148,7 @@ public class ViewModelTests
         Assert.True(refreshed);
         Assert.True(vm.Primary.Keep);
         Assert.False(vm.Unlock.Selected);
-        Assert.Empty(vm.ComponentList);
+        Assert.NotEmpty(vm.ComponentList);
+        Assert.All(vm.ComponentList, row => Assert.IsType<PackageDefinition>(row.Item));
     }
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -24,6 +25,9 @@ public partial class MainWindow : Window
     private string? lastXml;
     private readonly DispatcherTimer xmlTimer = new(DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(120) };
+    private readonly DispatcherTimer elapsedTimer = new(DispatcherPriority.Background)
+        { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Stopwatch elapsed = new();
     private int lastView;
     private double layoutWidth;
     private double layoutHeight;
@@ -37,6 +41,12 @@ public partial class MainWindow : Window
         Workbench.SizeChanged += (_, e) => ApplyLayout(e.NewSize.Width, e.NewSize.Height);
         ApplyLayout(Width, Height - 32);
         Loaded += async (_, _) => await model.InitializeAsync();
+        elapsedTimer.Tick += (_, _) =>
+        {
+            var time = elapsed.Elapsed;
+            OperationTime.Text = time.TotalHours < 1 ? time.ToString(@"mm\:ss") :
+                $"{(int)time.TotalHours}:{time.Minutes:00}:{time.Seconds:00}";
+        };
         xmlTimer.Tick += (_, _) =>
         {
             xmlTimer.Stop();
@@ -49,6 +59,16 @@ public partial class MainWindow : Window
         };
         model.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(model.IsBusy) && !stopping)
+            {
+                if (!model.IsBusy) elapsedTimer.Stop();
+                else if (!elapsedTimer.IsEnabled)
+                {
+                    elapsed.Restart();
+                    OperationTime.Text = "00:00";
+                    elapsedTimer.Start();
+                }
+            }
             if (e.PropertyName == nameof(model.Inspector)) Details.ScrollToHome();
             if (e.PropertyName == nameof(model.IsStart) && (onStart != model.IsStart || lastView != model.View))
             {
@@ -187,6 +207,11 @@ public partial class MainWindow : Window
 
     private void ScrollTo(Help requested, string title)
     {
+        if (ReferenceEquals(requested, Guide.Recovery))
+        {
+            CleanupNow.Focus();
+            return;
+        }
         if (ReferenceEquals(requested, Guide.AutoRecovery))
         {
             RecoveryToggle.Focus();
@@ -316,6 +341,7 @@ public partial class MainWindow : Window
         if (model.CanCancel && MessageBox.Show("Cancelar o trabalho e aguardar a limpeza?", Title,
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         stopping = true;
+        elapsedTimer.Stop();
         xmlTimer.Stop();
         IsEnabled = false;
         await model.CloseAsync();

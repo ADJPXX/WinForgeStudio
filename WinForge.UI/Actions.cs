@@ -82,10 +82,15 @@ public sealed partial class StudioViewModel
     }
 
     [RelayCommand] private void AddApp(AppRow app) => Enqueue(app.App);
-    private void Enqueue(Software app)
+    private QueueRow CreateQueueRow(Software app)
     {
         var row = new QueueRow(app, Refresh);
         row.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(QueueRow.Arguments)) Inspector = row.Help; };
+        return row;
+    }
+    private void Enqueue(Software app)
+    {
+        var row = CreateQueueRow(app);
         Queue.Add(row);
         Inspector = row.Help;
     }
@@ -154,6 +159,8 @@ public sealed partial class StudioViewModel
                 warning += $"\n\nFora da faixa prevista para a build {build}. Estas alterações podem não ter efeito.\n• " +
                     string.Join("\n• ", mismatches);
         }
+        if (HasPendingRemovals)
+            warning += "\n\n" + PendingNotice + " Se algum pacote estiver ausente, protegido ou com versão diferente, a geração será interrompida. Para conferir antes, use Conferir apps.";
         int signInCount = snapshot.FirstSignInApps.Count + snapshot.FirstSignInFamilies.Count;
         if (signInCount != 0)
             warning += $"\n\nO WinForge verificará {signInCount} aplicativo(s) na imagem e tentará removê-los pelo PowerShell no primeiro acesso de cada nova conta.";

@@ -7,6 +7,8 @@
     <ApplicationIcon>Studio.ico</ApplicationIcon>
     <Product>WinForge Studio</Product>
     <Description>Oficina de imagens do Windows</Description>
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />

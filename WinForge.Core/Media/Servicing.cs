@@ -149,7 +149,8 @@ public sealed partial class MediaEngine
                 token => recovery == null ? List(token) : recovery.AppxQueryAsync(List, token), ct).ConfigureAwait(false);
             Report(title, $"{inventory.Apps.Count} provisionados, {inventory.OneDriveInstallers.Count} " +
                 $"instaladores do OneDrive, {inventory.StagedApps.Count} em WindowsApps, " +
-                $"{inventory.SystemApps.Count} em SystemApps e {inventory.DesktopApps.Count} registros de programas de desktop.", 100);
+                $"{inventory.SystemApps.Count} em SystemApps, {inventory.DesktopApps.Count} registros de programas de desktop " +
+                $"e {inventory.StartEntries.Count} entradas do Iniciar.", 100);
             return inventory;
         }, ct).ConfigureAwait(false);
     }

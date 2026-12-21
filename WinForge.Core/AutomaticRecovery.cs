@@ -3,6 +3,7 @@ using System.ComponentModel;
 namespace WinForge.Core;
 
 internal enum ImageOperation { Startup, Open, Inspect, Build }
+public enum MountCheck { NotRun, Pending, Clear, Recovered, Isolated }
 
 internal sealed class PendingRemountException(string message) : IOException(message);
 internal class DismFailure(string message, int exitCode) : InvalidOperationException(message)
@@ -14,6 +15,7 @@ internal class DismFailure(string message, int exitCode) : InvalidOperationExcep
 public sealed class AutomaticRecovery(IProgress<MediaProgress>? progress = null)
 {
     public bool Enabled { get; set; }
+    public MountCheck LastCheck { get; internal set; }
 
     private void Log(string message)
     {
@@ -130,13 +132,13 @@ public sealed class AutomaticRecovery(IProgress<MediaProgress>? progress = null)
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    Log("Recuperação interrompida. Use Recuperar montagens para conferir as pendências.");
+                    Log("Recuperação interrompida. Use Limpar agora para conferir as pendências.");
                     throw;
                 }
                 catch (Exception cleanup)
                 {
                     throw new AggregateException("A operação e a recuperação automática falharam. " +
-                        "Confira o log antes de tentar Recuperar montagens.", primary, cleanup);
+                        "Confira o log antes de usar Limpar agora.", primary, cleanup);
                 }
                 if (!retry)
                 {

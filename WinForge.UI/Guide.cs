@@ -5,16 +5,16 @@ namespace WinForge.UI;
 internal static class Guide
 {
     public static readonly Help AutoRecovery = new("Recuperação automática", "Preferências do WinForge",
-        "Procura montagens órfãs, hives pendentes e cópias de trabalho interrompidas antes da edição e após falhas. Se um arquivo estiver ocupado, aguarda um instante antes de tentar de novo.",
+        "Ao ativar, repete uma verificação que tenha ficado pendente. Também procura montagens órfãs e hives pendentes antes da edição e após falhas. O texto abaixo do controle indica o resultado da última verificação.",
         "Permite retomar uma inspeção após bloqueio temporário sem perder o plano. A preferência fica neste computador, separada da ISO e do perfil JSON.",
-        "A limpeza descarta alterações da cópia temporária interrompida. A geração e o commit nunca são repetidos automaticamente. Permissões, falta de espaço, diários inconsistentes e processos sem encerramento confirmado exigem atenção. O botão Recuperar montagens continua disponível.",
+        "A limpeza descarta alterações da cópia temporária interrompida. A geração e o commit nunca são repetidos automaticamente. O botão Limpar agora funciona mesmo com a preferência desativada.",
         Risk.Moderate, "Uma passagem adicional de recuperação por falha • somente áreas verificadas\nreg unload → inventário DISM → remontagem e descarte direcionado quando necessário\nInspeção transitória • uma repetição\nPerfis e exportação de log • até duas repetições por bloqueio, após 250 e 500 ms\n%LOCALAPPDATA%\\WinForge\\preferences.json");
 
     public static readonly Help Recovery = new("Limpar Montagens Órfãs", "Recuperação",
-        "Verifica os diários do WinForge após falha, cancelamento ou fechamento inesperado. Tenta liberar primeiro as hives e depois as imagens de trabalho.",
+        "Limpar agora verifica as sessões do WinForge, libera as hives e confere a identidade de cada montagem com o DISM. Se restarem arquivos em uma pasta com diário válido, uma nova consulta precisa confirmar que toda a sessão está livre antes do isolamento.",
         "Permite repetir a recuperação sem reiniciar o computador. A origem e as seleções do projeto aberto são mantidas.",
-        "O descarte perde mudanças não salvas da cópia interrompida. Feche Explorador, terminais e editores que estejam usando a montagem. Identidades divergentes ou bloqueios persistentes preservam os arquivos.",
-        Risk.Moderate, "Jobs\\<GUID>\\active_mounts.json\nreg unload HKLM\\WinForge_<id>\ndism /Get-MountedImageInfo\n/Remount-Image se necessário\n/Unmount-Image /Discard\n/Cleanup-Mountpoints ou /Cleanup-Wim apenas para uma montagem inválida isolada.");
+        "O descarte perde mudanças não salvas da cópia interrompida. As pastas isoladas continuam ocupando espaço e o log informa o caminho. Sem confirmação segura, a pasta permanece no local e a verificação fica pendente.",
+        Risk.Moderate, "Jobs\\<GUID>\\active_mounts.json\nreg unload HKLM\\WinForge_<id>\ndism /Get-MountedImageInfo\n/Remount-Image se necessário\n/Unmount-Image /Discard\n/Cleanup-Mountpoints ou /Cleanup-Wim apenas para uma montagem inválida isolada.\nPasta não vazia (0x80070091) → nova consulta do DISM e validação do diário → Jobs\\residuos-<GUID>, sem exclusão recursiva.");
 
     public static readonly Help Source = new("Mídia de origem", "Imagem do Windows",
         "A ISO traz os arquivos de instalação e de inicialização. Um WIM ou ESD avulso contém as edições do Windows, sem o restante da mídia.",
@@ -40,11 +40,17 @@ internal static class Guide
         "O layout substitui os fixados iniciais nos sistemas compatíveis. Aplicativos restaurados de backup, programas Win32, aplicativos web ou downloads posteriores podem reaparecer. Confira também o log da nova conta.",
         Risk.Moderate, "ConfigureStartPins • LayoutModification.json\nNTUSER • ContentDeliveryManager\nDISM • /Remove-ProvisionedAppxPackage\nNTUSER • RunOnce\\WinForgeApps\n%LOCALAPPDATA%\\WinForge-Apps.log");
 
-    public static readonly Help Inventory = new("Aplicativos pré-instalados", "Apps da ISO",
-        "Ao entrar em Apps da ISO, o WinForge consulta a edição escolhida e procura o instalador do OneDrive. A leitura fica disponível nesta sessão. Use Atualizar apps para repetir a consulta ou Ler recursos e pacotes para examinar outros componentes.",
-        "A marcação indica remoção na próxima geração. A inspeção usa uma cópia temporária e descarta a montagem. Você pode guardar as escolhas em Salvar JSON.",
-        "Um manifesto ou registro Win32 isolado aparece para consulta. Para apps que aparecem depois da instalação ou atalhos da Store, abra Iniciar e promoções.",
-        Risk.Safe, "dism /Image:<montagem> /Get-ProvisionedAppxPackages\nWindows\\System32 e SysWOW64\\OneDriveSetup.exe\nProgram Files\\WindowsApps e Windows\\SystemApps • AppxManifest.xml\nSOFTWARE • Uninstall (64 e 32 bits)\n/Get-Features • /Get-Capabilities • /Get-Packages");
+    public static readonly Help Inventory = new("Aplicativos da edição", "Apps da ISO",
+        "Todos os aplicativos reúne a leitura da edição e as opções do catálogo. WhatsApp, Adobe Express, LinkedIn e Spotify aparecem no topo mesmo quando o DISM não confirma a instalação.",
+        "Use Só na imagem para filtrar o inventário offline ou Atalhos e fixados para inspecionar o Iniciar. Marcar uma opção inclui a remoção no plano. Salve as escolhas em JSON para reutilizá-las.",
+        "Um atalho, manifesto ou registro de programa pode existir sem um aplicativo funcional. Itens do catálogo são possibilidades. Para conferir uma instalação real, use Windows instalado.",
+        Risk.Safe, "dism /Image:<montagem> /Get-ProvisionedAppxPackages\nWindows\\System32 e SysWOW64\\OneDriveSetup.exe\nProgram Files\\WindowsApps e Windows\\SystemApps • AppxManifest.xml\nSOFTWARE e Users\\Default\\NTUSER.DAT • Uninstall (64 e 32 bits)\nMenu Iniciar • atalhos e layouts JSON/XML\n/Get-Features • /Get-Capabilities • /Get-Packages");
+
+    public static readonly Help InstalledApps = new("Windows instalado", "Relatório externo",
+        "Salve o script em uma pasta nova e leve-o ao Windows que deseja conferir. Execute-o no Windows PowerShell dessa conta. Abra aqui o arquivo WinForge.apps.json gerado na pasta do script.",
+        "Veja os pacotes registrados, programas Win32 e entradas do Iniciar após a instalação, inclusive itens que chegaram pela Store. Uma execução como administrador também permite consultar os pacotes provisionados.",
+        "O relatório pode revelar os programas usados nessa conta. Revise-o antes de compartilhar. Cada origem tem sua própria linha. O arquivo permanece separado das escolhas do perfil e da ISO.",
+        Risk.Safe, "Windows PowerShell\n.\\Export-WinForgeApps.ps1\nGet-AppxPackage • Get-AppxProvisionedPackage -Online • Get-StartApps\nUninstall • máquina e usuário\nJSON • WinForge.Apps.v1");
 
     public static readonly Help Payload = new("Origem dos arquivos de recursos", "Componentes",
         "Uma pasta FoD ou SxS fornece arquivos ausentes para habilitar recursos opcionais e sob demanda. Clique novamente para voltar à seleção automática.",
@@ -96,7 +102,7 @@ internal static class Guide
 
     public static readonly Help Presets = new("Perfis de personalização", "Perfis",
         "Um preset substitui ajustes e serviços. Salvar JSON guarda também as edições, remoções de aplicativos, fila, opções de instalação, componentes, drivers, atualizações e opções de saída.",
-        "Compare o conjunto de mudanças antes de aplicar. Reutilize sua seleção sem gravar a senha, a autorização de pacotes ou a confirmação de apagamento.",
+        "Quando a edição e a versão coincidem, remoções Appx compatíveis podem ser revisadas sem montar a imagem. Use Conferir apps para antecipar a verificação ou deixe o WinForge validar os pacotes na geração.",
         "Um perfil pode referenciar executáveis e scripts. Carregue apenas JSON confiável. Caminhos e argumentos são salvos em texto claro.",
         Risk.Moderate, "JSON • versão 2, com leitura da versão 1\nEdições por nome e arquitetura. Identidades Appx conferidas na imagem atual.\nOs arquivos locais ficam fora do JSON. Escolha a mídia e o destino a cada sessão.");
 

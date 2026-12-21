@@ -125,7 +125,7 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
             {
                 var message = $"O DISM não liberou {record.Mount}. Estado atual • {owned.Status}. Diário preservado.";
                 if (Is(owned, "Needs Remount"))
-                    message += " Feche janelas e programas que acessam a pasta e tente Limpar Montagens Órfãs novamente. Não apague a pasta manualmente.";
+                    message += " Feche janelas e programas que acessam a pasta e use Limpar agora. Não apague a pasta manualmente.";
                 if (failures.Count == 0) throw new IOException(message);
                 throw new AggregateException(message, failures);
             }

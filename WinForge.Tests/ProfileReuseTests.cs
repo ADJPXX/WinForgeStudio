@@ -12,6 +12,48 @@ public sealed class ProfileReuseTests
     private const string Updated = "Microsoft.Copilot_2.0.0.0_neutral_~_8wekyb3d8bbwe";
     private static Component App(string name) => new("Appx", name, "Provisioned", false, "");
 
+    [Theory]
+    [InlineData("Appx", Copilot, false, true)]
+    [InlineData("Appx", Copilot, true, false)]
+    [InlineData("Appx", "Microsoft.WindowsStore_1.0.0.0_x64__8wekyb3d8bbwe", false, false)]
+    [InlineData("Appx", "invalid", false, false)]
+    [InlineData("Feature", "NetFx3", false, false)]
+    [InlineData("Capability", "Test~~~~1.0.0.0", false, false)]
+    [InlineData("Package", "Test~abc", false, false)]
+    public void OnlyUnprotectedAppxRemovalsForTheExactEditionCanBePreviewed(
+        string kind, string name, bool enable, bool expected)
+    {
+        var image = ProfileImage.Capture(Pro, [Pro], Setup)!;
+        var profile = new StudioProfile { Image = image, Components = [new(kind, name, enable)] };
+        var exact = image.Match([Pro], [Setup]);
+        Assert.Equal(expected, profile.CanDeferAppxInspection(exact));
+        Assert.False(profile.CanDeferAppxInspection(null));
+        Assert.False(profile.CanDeferAppxInspection(image.Match([Home], [Setup])));
+        Assert.False(profile.CanDeferAppxInspection(image.Match([Pro with { Version = "10.0.26100.2" }], [Setup])));
+        Assert.False(profile.CanDeferAppxInspection(image.Match([Pro, Pro with { Index = 3 }], [Setup])));
+        profile.FirstSignInFamilies.Add("Vendor.Unknown_abcde12345678");
+        Assert.False(profile.CanDeferAppxInspection(exact));
+    }
+
+    [Fact]
+    public void EntireBatchMustMatchBeforeAnyRemovalEvenForTheSameEditionAndFamily()
+    {
+        const string clip = "Clipchamp.Clipchamp_1.0.0.0_x64__yxz26nhyzhsrt";
+        ComponentChange[] requests = [new("Appx", clip, false), new("Appx", Copilot, false)];
+        var first = App(clip);
+        var second = App(Copilot);
+        var valid = StudioSession.ValidateBatch(requests, [first, second], false);
+        Assert.Equal(requests, valid.Select(item => item.Change));
+        Assert.Throws<InvalidDataException>(() => StudioSession.ValidateBatch(requests, [first], false));
+        Assert.Throws<InvalidDataException>(() => StudioSession.ValidateBatch(requests, [first, second, second], false));
+        foreach (var incompatible in new[] { App(Updated), second with { Locked = true },
+            second with { State = "Staged" }, App(Copilot.Replace("8wekyb3d8bbwe", "abcde12345678")) })
+        {
+            var error = Assert.Throws<InvalidDataException>(() => StudioSession.ValidateBatch(requests, [first, incompatible], false));
+            Assert.Contains(Copilot, error.Message);
+        }
+    }
+
     [Fact]
     public async Task JsonRoundTripRestoresSettingsAndReferencesWithoutCredentialsOrAuthority()
     {

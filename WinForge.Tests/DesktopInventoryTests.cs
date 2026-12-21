@@ -9,13 +9,71 @@ public sealed class DesktopInventoryTests : IDisposable
     private readonly List<string> warnings = [];
     public void Dispose() => Directory.Delete(mount, true);
 
-    private string Save(byte[] bytes)
+    private string Save(byte[] bytes, string relative = @"Windows\System32\config\SOFTWARE")
     {
-        string folder = Path.Combine(mount, @"Windows\System32\config");
-        Directory.CreateDirectory(folder);
-        string path = Path.Combine(folder, "SOFTWARE");
+        string path = Path.Combine(mount, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, bytes);
         return path;
+    }
+
+    [Fact]
+    public void ReadsBothDefaultProfileBranchesAlongsideMachineEntriesWithoutScanningOtherAccounts()
+    {
+        Save(new Sample().Build());
+        var bytes = new Sample().Build(profile: true);
+        var path = Save(bytes, @"Users\Default\NTUSER.DAT");
+        Save(bytes, @"Users\OutraConta\NTUSER.DAT");
+
+        var apps = DesktopInventory.Read(mount, warnings, default);
+
+        Assert.Empty(warnings);
+        Assert.Equal(4, apps.Count);
+        Assert.Equal(2, apps.Count(a => a.Key.StartsWith(@"SOFTWARE\", StringComparison.Ordinal)));
+        var native = Assert.Single(apps, a => a.Key == @"Users\Default\NTUSER.DAT\Software\Microsoft\Windows\CurrentVersion\Uninstall\Editor");
+        Assert.Equal("Editor de vídeo", native.Name);
+        Assert.Equal("%USERNAME%", native.Publisher);
+        var wow = Assert.Single(apps, a => a.Key == @"Users\Default\NTUSER.DAT\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Programa");
+        Assert.Equal("Aplicativo 古", wow.Name);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        using var exclusive = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(bytes.Length, exclusive.Length);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACorruptHiveDoesNotHideTheOtherScope(bool badProfile)
+    {
+        var machine = new Sample().Build();
+        var profile = new Sample().Build(profile: true);
+        var broken = badProfile ? profile : machine;
+        broken[0] = 0;
+        Save(machine);
+        Save(profile, @"Users\Default\NTUSER.DAT");
+
+        var apps = DesktopInventory.Read(mount, warnings, default);
+
+        Assert.Equal(2, apps.Count);
+        Assert.All(apps, a => Assert.StartsWith(badProfile ? @"SOFTWARE\" : @"Users\Default\NTUSER.DAT\", a.Key));
+        Assert.Contains(badProfile ? "NTUSER.DAT" : "SOFTWARE", Assert.Single(warnings));
+    }
+
+    [Fact]
+    public void DamagedProductAndInvalidPublisherKeepOtherProductsAndValidMetadata()
+    {
+        var bytes = new Sample().Build(damagedProducts: true);
+        var path = Save(bytes);
+
+        var apps = DesktopInventory.Read(mount, warnings, default);
+
+        Assert.Equal(2, apps.Count);
+        var editor = Assert.Single(apps, a => a.Name == "Editor de vídeo");
+        Assert.Empty(editor.Publisher);
+        Assert.Equal("7", editor.Version);
+        Assert.Contains(apps, a => a.Name == "Aplicativo 古");
+        Assert.Contains(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", Assert.Single(warnings));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -141,7 +199,7 @@ public sealed class DesktopInventoryTests : IDisposable
             return Cell(data);
         }
 
-        internal byte[] Build()
+        internal byte[] Build(bool profile = false, bool damagedProducts = false)
         {
             "regf"u8.CopyTo(bytes);
             Put(bytes, 20, 1);
@@ -151,11 +209,17 @@ public sealed class DesktopInventoryTests : IDisposable
             Put(bytes, 4096 + 8, 4096);
             int Branch(params int[] products) => Key("Microsoft", "li", Key("Windows", "lf",
                 Key("CurrentVersion", "lh", Key("Uninstall", "li", products))));
-            int native = Branch(Key("Editor", "values", Value("displayname", "Editor de vídeo", true),
-                Value("Publisher", "%USERNAME%"), Value("DisplayVersion", "7"), Value("UninstallString", "ignorar")),
-                Key("SemNome", "values", Value("Publisher", "exemplo")));
+            int publisher = Value("Publisher", "%USERNAME%");
+            int other = Key("SemNome", "values", Value("Publisher", "exemplo"));
+            if (damagedProducts)
+            {
+                Put(bytes, 4096 + other + 4 + 40, int.MaxValue); // Lista de valores inválida antes do próximo produto.
+                Put(bytes, 4096 + publisher + 4 + 8, int.MaxValue); // O nome e a versão ainda são válidos.
+            }
+            int native = Branch(other, Key("Editor", "values", Value("displayname", "Editor de vídeo", true),
+                publisher, Value("DisplayVersion", "7"), Value("UninstallString", "ignorar")));
             int wow = Key("WOW6432Node", "li", Branch(Key("Programa", "values", Value("DisplayName", "Aplicativo 古"))));
-            Put(bytes, 36, Key("Root", "ri", native, wow));
+            Put(bytes, 36, profile ? Key("Root", "ri", Key("Software", "li", native, wow)) : Key("Root", "ri", native, wow));
             return bytes;
         }
     }

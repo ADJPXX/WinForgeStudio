@@ -34,15 +34,24 @@ public sealed class AutomaticRecoveryUiTests : IDisposable
         public AutomaticRecovery Recovery { get; } = new(log);
         public bool? EnabledAtStartup { get; private set; }
         public int ManualAttempts { get; private set; }
+        public int StartupAttempts { get; private set; }
+        public MountCheck? Result { get; set; }
         public ImageSource? Source => null;
         public Task InitializeAsync(CancellationToken ct)
         {
+            StartupAttempts++;
             EnabledAtStartup = Recovery.Enabled;
+            if (Result is { } outcome) Recovery.LastCheck = outcome;
             return Task.CompletedTask;
         }
         public Task RecoverOrphansAsync(CancellationToken ct)
         {
             ManualAttempts++;
+            if (Result is { } outcome)
+            {
+                Recovery.LastCheck = outcome;
+                return Task.CompletedTask;
+            }
             throw new IOException("falha na recuperação manual");
         }
         public Task<ImageSource> OpenAsync(string path, CancellationToken ct) => throw new NotSupportedException();
@@ -97,6 +106,59 @@ public sealed class AutomaticRecoveryUiTests : IDisposable
         Assert.Single(dialogs.Errors);
         Assert.False(vm.AutomaticRecoveryEnabled);
         Assert.Equal("{", await File.ReadAllTextAsync(path));
+        await vm.CloseAsync();
+    }
+
+    [Fact]
+    public async Task EnablingAfterFailedStartupRechecksOnceAndKeepsTheResultSeparateFromThePreference()
+    {
+        var session = new Session(log) { Result = MountCheck.Isolated };
+        session.Recovery.LastCheck = MountCheck.Pending;
+        var vm = new StudioViewModel(session, dialogs, log, new RecoveryPreferences(root.FullName));
+        Assert.True(vm.CleanupPending);
+        await vm.ToggleRecoveryCommand.ExecuteAsync(null);
+        Assert.True(vm.AutomaticRecoveryEnabled);
+        Assert.True(session.EnabledAtStartup);
+        Assert.Equal(1, session.StartupAttempts);
+        Assert.Equal(0, session.ManualAttempts);
+        Assert.False(vm.CleanupPending);
+        Assert.Contains("isolados", vm.CleanupStatus);
+        await vm.ToggleRecoveryCommand.ExecuteAsync(null);
+        Assert.False(vm.AutomaticRecoveryEnabled);
+        Assert.Contains("isolados", vm.CleanupStatus);
+        Assert.Equal(1, session.StartupAttempts);
+        Assert.Empty(dialogs.Errors);
+        await vm.CloseAsync();
+    }
+
+    [Fact]
+    public async Task CleanupButtonWorksWithPreferenceOffAndDisplaysLastResult()
+    {
+        var session = new Session(log) { Result = MountCheck.Recovered };
+        var vm = new StudioViewModel(session, dialogs, log, new RecoveryPreferences(root.FullName));
+        await vm.RecoverOrphansCommand.ExecuteAsync(null);
+        Assert.Contains("recuperadas", vm.CleanupStatus);
+        session.Result = MountCheck.Clear;
+        await vm.RecoverOrphansCommand.ExecuteAsync(null);
+        Assert.Contains("Nenhuma", vm.CleanupStatus);
+        Assert.Equal(2, session.ManualAttempts);
+        Assert.False(vm.AutomaticRecoveryEnabled);
+        Assert.Empty(dialogs.Errors);
+        await vm.CloseAsync();
+    }
+
+    [Fact]
+    public async Task RepeatedRecoveryFailuresAreShownOnceWithoutLeakingThePassword()
+    {
+        var session = new Session(log);
+        session.Recovery.LastCheck = MountCheck.Pending;
+        var vm = new StudioViewModel(session, dialogs, log, new RecoveryPreferences(root.FullName));
+        vm.Options.Single(f => f.Secret).Password = "abc123";
+        static Exception Pending() => new AggregateException("Sessão pendente", new IOException("Diretório em uso abc123"));
+        await vm.RunAsync("Abrir imagem", _ => throw new AggregateException("Falha", Pending(), Pending()));
+        Assert.Equal("Diretório em uso [oculto]", Assert.Single(dialogs.Errors));
+        Assert.Single(log.Snapshot(), line => line.Contains("Detalhe da falha"));
+        Assert.True(vm.CleanupPending);
         await vm.CloseAsync();
     }
 

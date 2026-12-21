@@ -199,6 +199,8 @@ public sealed class AppExclusionTests
             SystemApps = ["Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy"],
             DesktopApps = [new("Ferramenta OEM", "Teste", "1.0", @"SOFTWARE\Teste\Produto")]
         }));
+        Assert.Contains(vm.ComponentList, c => c.Label == "WhatsApp");
+        vm.KindIndex = 10;
         Assert.Equal(3, vm.ComponentList.Count());
         Assert.All(vm.ComponentList, row => Assert.False(row.Available));
         Assert.DoesNotContain(vm.ComponentList, row => row.Help.Description.Contains("O DISM identificou"));

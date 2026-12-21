@@ -34,6 +34,19 @@ public sealed class ImageAppsTests : IDisposable
     }
 
     [Fact]
+    public async Task StartShortcutsSurviveAnIncompleteDismScanWithoutGivingPermissionToRemove()
+    {
+        const string link = @"ProgramData\Microsoft\Windows\Start Menu\Programs\Oferta WhatsApp.lnk";
+        Write(link, "");
+        var inventory = await ImageAppInventory.InspectAsync(mount,
+            _ => Task.FromException<string>(new AppxQueryException("Consulta incompleta")), default);
+        Assert.Equal(new StartEntry("Oferta WhatsApp", link), Assert.Single(inventory.StartEntries));
+        Assert.Empty(inventory.Apps);
+        Assert.Empty(AppExclusions.ObservedFamilies(inventory));
+        Assert.Contains("Consulta incompleta", inventory.Warning);
+    }
+
+    [Fact]
     public async Task ProcessFailuresAndCancellationCannotBeTurnedIntoPartialScans()
     {
         await Assert.ThrowsAsync<IOException>(() => ImageAppInventory.InspectAsync(mount,

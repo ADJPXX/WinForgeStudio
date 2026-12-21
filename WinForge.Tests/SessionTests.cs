@@ -225,7 +225,7 @@ public sealed class SessionTests
     public void InventoryMatchingRequiresExactIdentityStateAndAuthorization()
     {
         var feature = new Component("Feature", "Example", "Disabled", false, "");
-        var app = new Component("Appx", "Editor_1.0.0.0", "Provisioned", false, "");
+        var app = new Component("Appx", "Editor_1.0.0.0_x64__abcde12345678", "Provisioned", false, "");
         var package = new Component("Package", "Example~abc", "Installed", false, "");
         var locked = new Component("Package", "Core~abc", "Installed", true, "");
         Component[] inventory = [feature, app, package, locked];
@@ -236,7 +236,7 @@ public sealed class SessionTests
         Assert.Throws<InvalidDataException>(() => StudioSession.Match(new("Package", locked.Name, false), inventory, true));
         Assert.Throws<InvalidDataException>(() => StudioSession.Match(new("Feature", feature.Name, false), inventory, true));
         Assert.Throws<InvalidDataException>(() => StudioSession.Match(new("Package", feature.Name, false), inventory, true));
-        Assert.Throws<InvalidDataException>(() => StudioSession.Match(new("Appx", "Editor_2.0.0.0", false), inventory, true));
+        Assert.Throws<InvalidDataException>(() => StudioSession.Match(new("Appx", "Editor_2.0.0.0_x64__abcde12345678", false), inventory, true));
         Assert.Throws<InvalidDataException>(() => StudioSession.Match(new("Appx", app.Name, true), inventory, true));
     }
 }

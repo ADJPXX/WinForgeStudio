@@ -445,6 +445,114 @@ public sealed class WimMountManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task CancelBeforeRegistrationIsolatesResidueAndPreservesCancellation()
+    {
+        using var stop = new CancellationTokenSource();
+        before = args =>
+        {
+            if (args[0] != "/Mount-Image") return;
+            Assert.True(File.Exists(Journal));
+            File.WriteAllText(Path.Combine(record.Mount, "residuo.txt"), "preservar");
+            stop.Cancel();
+        };
+
+        var canceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MountAsync(ct: stop.Token, commit: false));
+        Assert.Equal(stop.Token, canceled.CancellationToken);
+        Assert.Empty(inventory);
+        Assert.Equal(new[] { "/Mount-Image" }, Changes);
+        var checks = calls.Where(call => call.Args[0] == "/Get-MountedImageInfo").ToArray();
+        Assert.Equal(2, checks.Length);
+        Assert.All(checks, call => Assert.False(call.Token.CanBeCanceled));
+        AssertIsolatedResidue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartupAndAutomaticRecoveryIsolateJournaledResidueOnlyOnce(bool allowGlobalCleanup)
+    {
+        Save();
+        inventory.Clear();
+        File.WriteAllText(Path.Combine(record.Mount, "residuo.txt"), "preservar");
+        before = args =>
+        {
+            Assert.Equal("/Get-MountedImageInfo", args[0]);
+            Assert.True(File.Exists(Journal));
+            Assert.True(Directory.Exists(record.Mount));
+        };
+        await manager.RecoverAsync(workspace, default, allowGlobalCleanup);
+        Assert.Equal(2, calls.Count);
+        Assert.Empty(Changes);
+        before = null;
+        await manager.RecoverAsync(workspace, default, allowGlobalCleanup);
+        Assert.Equal(2, calls.Count);
+        AssertIsolatedResidue();
+    }
+
+    private void AssertIsolatedResidue()
+    {
+        string isolated = Assert.Single(Directory.GetDirectories(parent, "residuos-*"));
+        string file = Path.Combine(isolated, "residuo.txt");
+        try
+        {
+            Assert.False(Directory.Exists(record.Mount));
+            Assert.False(WimMountManager.HasPending(workspace));
+            Assert.Equal("simulação", File.ReadAllText(record.Image));
+            Assert.Equal("preservar", File.ReadAllText(file));
+            Assert.Contains(messages, message => message.Contains(isolated));
+        }
+        finally
+        {
+            File.Delete(file);
+            Directory.Delete(isolated, recursive: false);
+        }
+    }
+
+    [Theory]
+    [InlineData("mount")]
+    [InlineData("hive")]
+    [InlineData("journal")]
+    public async Task ResidueIsolationRechecksOwnershipAndPreservesBothErrors(string change)
+    {
+        var primary = new IOException("Falha antes do registro da montagem.");
+        string file = Path.Combine(record.Mount, "residuo.txt");
+        int checks = 0;
+        var changed = record with { Index = record.Index + 1 };
+        before = args =>
+        {
+            if (args[0] == "/Mount-Image")
+            {
+                File.WriteAllText(file, "preservar");
+                throw primary;
+            }
+            if (args[0] != "/Get-MountedImageInfo" || ++checks != 2) return;
+            switch (change)
+            {
+                case "mount": inventory.Add(Other with { Image = record.Image }); break;
+                case "hive": File.WriteAllText(HiveLock, "SYSTEM"); break;
+                case "journal": File.WriteAllText(Journal, JsonSerializer.Serialize(changed)); break;
+            }
+        };
+
+        var failure = await Assert.ThrowsAsync<AggregateException>(() => MountAsync());
+        Assert.Collection(failure.InnerExceptions,
+            first => Assert.Same(primary, first),
+            second =>
+            {
+                if (change == "journal") Assert.IsType<InvalidDataException>(second);
+                else Assert.IsType<IOException>(second);
+            });
+        Assert.Equal(2, checks);
+        Assert.Equal(new[] { "/Mount-Image" }, Changes);
+        Assert.Empty(Directory.GetDirectories(parent, "residuos-*"));
+        Assert.Equal("preservar", File.ReadAllText(file));
+        Assert.Equal("simulação", File.ReadAllText(record.Image));
+        Assert.Equal(change == "journal" ? changed : record, JsonSerializer.Deserialize<MountRecord>(File.ReadAllText(Journal)));
+        if (change == "hive") Assert.True(File.Exists(HiveLock));
+    }
+
+    [Fact]
     public async Task UnregisteredStaleRecordIsRemovedOnlyAfterInventory()
     {
         Save();
