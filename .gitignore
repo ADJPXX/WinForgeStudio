@@ -2,7 +2,9 @@
 **/bin/
 **/TestResults/
 artifacts/
+/publish/
 .vs/
+/.idea/
 *.user
 *.suo
 *.iso
