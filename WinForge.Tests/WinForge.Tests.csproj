@@ -10,7 +10,9 @@
     <ProjectReference Include="..\WinForge.Core\WinForge.Core.csproj" />
     <ProjectReference Include="..\WinForge.UI\WinForge.UI.csproj" />
     <Using Include="Xunit" />
+    <EmbeddedResource Include="..\build.ps1" LogicalName="build.ps1" />
     <None Include="..\Catalogo.json" Link="Catalogo.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\profiles\Win11-sem-promocoes.json" Link="Win11-sem-promocoes.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\profiles\Win11-sem-promocoes-6-apps.json" Link="Win11-sem-promocoes-6-apps.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

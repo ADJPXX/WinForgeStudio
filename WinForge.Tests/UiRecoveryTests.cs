@@ -8,6 +8,12 @@ public sealed class UiRecoveryTests
     private sealed class TestDialogs : Dialogs
     {
         public List<string> Errors { get; } = [];
+        public int DiagnosticRequests { get; private set; }
+        public override string? SaveDiagnostic()
+        {
+            DiagnosticRequests++;
+            return null;
+        }
         public override void Alert(string text) => Errors.Add(text);
     }
 
@@ -44,6 +50,9 @@ public sealed class UiRecoveryTests
             Assert.False(model.SaveProfileCommand.CanExecute(null));
             Assert.False(model.LoadProfileCommand.CanExecute(null));
             Assert.False(model.SaveLogCommand.CanExecute(null));
+            Assert.False(model.ExportDiagnosticCommand.CanExecute(null));
+            await model.ExportDiagnosticCommand.ExecuteAsync(null);
+            Assert.Equal(0, dialogs.DiagnosticRequests);
             Assert.False(model.LocalCommand.CanExecute(null));
             Assert.False(model.RecoverOrphansCommand.CanExecute(null));
             await model.RunAsync("Conflito", _ => { starts++; return Task.CompletedTask; });
@@ -62,6 +71,12 @@ public sealed class UiRecoveryTests
         Assert.False(model.CanCancel);
         Assert.Empty(dialogs.Errors);
         Assert.Single(log.Snapshot(), line => line.Contains("Cancelando"));
+        Assert.True(model.ExportDiagnosticCommand.CanExecute(null));
+        var before = log.Snapshot();
+        await model.ExportDiagnosticCommand.ExecuteAsync(null);
+        Assert.Equal(1, dialogs.DiagnosticRequests);
+        Assert.Same(Guide.Diagnostic, model.Inspector);
+        Assert.Equal(before, log.Snapshot());
         await model.CloseAsync();
     }
 
@@ -113,9 +128,14 @@ public sealed class UiRecoveryTests
             await using var first = ConsoleModel.StartSession(folder.FullName);
             var vm = new StudioViewModel(new StudioSession(first), dialogs, first);
             var secret = vm.Options.Single(f => f.Secret);
-            secret.Password = "sensitive-test";
-            await vm.RunAsync("Teste de gravação", _ => throw new IOException("Falha de escrita sensitive-test"));
+            secret.Password = "sensitive-test<&>";
+            first.Report(new("Saída sensitive-test<&>", "Resposta sensitive-test&lt;&amp;&gt;"));
+            first.Report(new("Linha extensa", new string('x', 8188) + secret.Password));
+            Assert.Contains(first.Snapshot(), line => line.Contains("Saída [oculto]") && line.Contains("Resposta [oculto]"));
+            Assert.DoesNotContain(first.Snapshot(), line => line.Contains("sens"));
+            await vm.RunAsync("Teste de gravação", _ => throw new IOException("Falha de escrita sensitive-test&lt;&amp;&gt;"));
             Assert.Contains(first.LogFile!, Assert.Single(dialogs.Errors));
+            Assert.DoesNotContain("sensitive-test", dialogs.Errors[0]);
             await vm.CloseAsync();
             var saved = await File.ReadAllTextAsync(first.LogFile!);
             Assert.Contains("Teste de gravação", saved);

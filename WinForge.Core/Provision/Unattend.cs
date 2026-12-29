@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.Win32;
 using WinForge.KnowledgeBase;
 
 namespace WinForge.Core;
@@ -35,7 +36,7 @@ public static partial class Provision
         return edits.ToArray();
     }
 
-    private static bool Confirmed(SetupOptions o) =>
+    internal static bool Confirmed(SetupOptions o) =>
         Regex.IsMatch(o.DiskNumber, @"\A(0|[1-9][0-9]{0,2})\z") &&
         byte.TryParse(o.DiskNumber, NumberStyles.None, CultureInfo.InvariantCulture, out _) &&
         o.ConfirmErase == "APAGAR " + o.DiskNumber;
@@ -46,13 +47,16 @@ public static partial class Provision
             throw new ArgumentException("Perfil de instalação incompleto. Remova os valores nulos.");
         if (o.Partition && !Confirmed(o))
             throw new ArgumentException("O particionamento apaga o disco. Informe um índice de 0 a 255 e confirme com APAGAR seguido de espaço e do número do disco.");
+        if (o.OmitLocalPassword && (o.UserName.Length == 0 || o.Password.Length != 0 || o.AutoLogon))
+            throw new ArgumentException("Para omitir a senha, informe o nome da conta local, deixe a senha vazia e desative o logon automático.");
         if (o.UserName.Length > 0)
         {
             if (!Regex.IsMatch(o.UserName, @"\A[\p{L}0-9_-][\p{L}\p{M}0-9 ._-]{0,19}\z") ||
                 o.UserName.EndsWith('.') || o.UserName.EndsWith(' ') ||
                 Regex.IsMatch(o.UserName, @"\A(Administrator|Administrador|Guest|Convidado|DefaultAccount|Default|Public|WDAGUtilityAccount|CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 throw new ArgumentException("Escolha outro nome de conta local. Use até 20 caracteres e evite contas reservadas e espaços nas extremidades.");
-            if (string.IsNullOrWhiteSpace(o.Password) || o.Password.Length > 127 || o.Password.Any(char.IsControl))
+            if (!o.OmitLocalPassword &&
+                (string.IsNullOrWhiteSpace(o.Password) || o.Password.Length > 127 || o.Password.Any(char.IsControl)))
                 throw new ArgumentException("Informe a senha temporária da conta local, com até 127 caracteres e sem quebras de linha.");
             try { XmlConvert.VerifyXmlChars(o.Password); }
             catch (XmlException) { throw new ArgumentException("A senha contém caracteres inválidos para o XML."); }
@@ -64,19 +68,32 @@ public static partial class Provision
             throw new ArgumentException("O nome do computador aceita até 15 letras ASCII, números e hífens internos. Não use somente números.");
         if (o.ComputerName.Length > 0 && o.UserName.Equals(o.ComputerName, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use nomes diferentes para o computador e para o usuário.");
-        static bool Layout(string code) => Regex.IsMatch(code, @"\A[0-9a-fA-F]{4}:[0-9a-fA-F]{8}\z");
-        foreach (var code in new[] { o.Language, o.Locale, Layout(o.Keyboard) ? "" : o.Keyboard })
-        {
-            if (code.Length > 0 && !RegionCodes.Value.Contains(code))
-                throw new ArgumentException("Confira idioma, formato e teclado. Use uma etiqueta de região como pt-BR.");
-        }
+        ValidateRegion(o);
         if (o.TimeZone.Length > 0 && !TimeZoneInfo.GetSystemTimeZones().Any(z => z.Id.Equals(o.TimeZone, StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("Fuso desconhecido. Informe o identificador do Windows listado por tzutil /l.");
         if (o.SetupComplete && o.ShowProgress)
             throw new ArgumentException("Para exibir o progresso no primeiro logon, desative SetupComplete.cmd.");
     }
 
-    private static string Architecture(string arch) => arch.Trim().ToLowerInvariant() switch
+    internal static void ValidateRegion(SetupOptions o)
+    {
+        foreach (var code in new[] { o.Language, o.Locale })
+            if (code.Length > 0 && !RegionCodes.Value.Contains(code))
+                throw new ArgumentException("Confira idioma e formato regional. Use uma etiqueta de região como pt-BR.");
+        if (o.Keyboard.Length == 0 || RegionCodes.Value.Contains(o.Keyboard)) return;
+        if (!Regex.IsMatch(o.Keyboard, @"\A[0-9a-fA-F]{4}:[0-9a-fA-F]{8}\z") ||
+            !int.TryParse(o.Keyboard.AsSpan(0, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int language) ||
+            language is 0 or 0x1000 || !CultureInfo.GetCultures(CultureTypes.SpecificCultures).Any(c => c.LCID == language))
+            throw new ArgumentException("Idioma de entrada inválido. Use pt-BR ou 0416:00010416 para ABNT2.");
+        // Catálogo de layouts disponíveis no Windows de preparação, somente leitura.
+        // O idioma do teclado pode diferir do idioma de exibição. Não constranger o par ao sufixo do KLID.
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var layout = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\" + o.Keyboard[5..], writable: false);
+        if (layout == null)
+            throw new ArgumentException("O identificador de teclado não consta no Windows de preparação. Confira o layout ou use uma região como pt-BR.");
+    }
+
+    internal static string Architecture(string arch) => arch.Trim().ToLowerInvariant() switch
     {
         "x64" or "amd64" or "9" => "amd64",
         "x86" or "i386" or "0" => "x86",
@@ -89,23 +106,20 @@ public static partial class Provision
 
     private static void AddDisk(XElement setup, string disk)
     {
-        static XElement Create(int index, string type, int? mb) =>
-            E("CreatePartition", Add(), E("Order", index), E("Type", type),
-                mb is int n ? E("Size", n) : E("Extend", true));
-        static XElement Format(int order, int index, string format, string label) =>
-            E("ModifyPartition", Add(), E("Order", order), E("PartitionID", index), E("Format", format), E("Label", label));
-        setup.Add(E("DiskConfiguration",
-            E("Disk", Add(), E("DiskID", disk), E("WillWipeDisk", true),
-                E("CreatePartitions", Create(1, "EFI", 300), Create(2, "MSR", 16), Create(3, "Primary", null)),
-                E("ModifyPartitions", Format(1, 1, "FAT32", "EFI"), Format(2, 3, "NTFS", "Windows"))),
-            E("WillShowUI", "OnError")));
+        // O DiskPart do WinPE é o único responsável pela criação das partições.
         setup.Add(E("ImageInstall", E("OSImage",
             E("InstallFrom", E("MetaData", Add(), E("Key", "/IMAGE/INDEX"), E("Value", "1"))),
-            E("InstallTo", E("DiskID", disk), E("PartitionID", 3)), E("WillShowUI", "OnError"))));
+            E("InstallTo", E("DiskID", disk), E("PartitionID", WindowsPartitionNumber)), E("WillShowUI", "OnError"))));
     }
 
     /// <summary>A visualização sempre mascara credenciais e retém a seção destrutiva até a confirmação.</summary>
     public static string Xml(SetupOptions o, string arch, bool hasQueue, bool preview = true)
+    {
+        var root = BuildAnswer(o, arch, hasQueue, preview);
+        return root.HasElements ? "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" + root : "";
+    }
+
+    internal static XElement BuildAnswer(SetupOptions o, string arch, bool hasQueue, bool preview)
     {
         if (!preview) ValidateSetup(o);
         string platform = Architecture(arch);
@@ -142,9 +156,12 @@ public static partial class Provision
         }
         if (o.AcceptEula) setup.Add(E("UserData", E("AcceptEula", true)));
         Edit[] boot = BootEdits(o);
-        if (boot.Length > 0)
-            setup.Add(E("RunSynchronous", boot.Select((edit, i) =>
-                E("RunSynchronousCommand", Add(), E("Order", i + 1), E("Path", CheckCommand(edit.Name))))));
+        var commands = boot.Select(edit => CheckCommand(edit.Name)).ToList();
+        if (CanPartition(o))
+            commands.Add($@"X:\Windows\System32\cmd.exe /d /c X:\Windows\System32\WinForge-Partition.cmd {o.DiskNumber}");
+        if (commands.Count != 0)
+            setup.Add(E("RunSynchronous", commands.Select((command, i) =>
+                E("RunSynchronousCommand", Add(), E("Order", i + 1), E("Path", command)))));
         Pass("windowsPE", RegionSettings(true), setup);
 
         XElement specialize = Component("Shell-Setup"), deploy = Component("Deployment");
@@ -164,7 +181,8 @@ public static partial class Provision
         if (!string.IsNullOrEmpty(o.UserName))
         {
             shell.Add(E("UserAccounts", E("LocalAccounts",
-                E("LocalAccount", Add(), E("Name", o.UserName), E("Group", "Administrators"), Password()))));
+                E("LocalAccount", Add(), E("Name", o.UserName), E("Group", "Administrators"),
+                    o.OmitLocalPassword ? null : Password()))));
             if (o.AutoLogon)
                 shell.Add(E("AutoLogon", E("Username", o.UserName), E("Enabled", true), E("LogonCount", 1), Password()));
         }
@@ -178,6 +196,7 @@ public static partial class Provision
             First("WinForge Studio", Runner + (o.ShowProgress ? "" : " -WindowStyle Minimized") + ScriptArg, o.ShowProgress);
         if (first.HasElements) shell.Add(first);
         Pass("oobeSystem", RegionSettings(false), shell);
-        return root.HasElements ? "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" + root : "";
+        ValidateAnswer(root, arch, o, hasQueue, preview);
+        return root;
     }
 }

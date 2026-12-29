@@ -13,8 +13,13 @@ public sealed class AutomaticRecoveryUiTests : IDisposable
     {
         internal List<string> Errors { get; } = [];
         internal string Profile { get; set; } = "";
+        internal string? WorkspaceParent { get; set; }
+        public override string? WorkspaceFolder() => WorkspaceParent;
         internal int OpenCount { get; private set; }
         internal int ConfirmCount { get; private set; }
+        internal string? ClipboardText { get; private set; }
+        internal string? LastConfirmation { get; private set; }
+        public override void CopyText(string text) => ClipboardText = text;
         public override string[] Open(string filter, bool many = false)
         {
             OpenCount++;
@@ -23,14 +28,33 @@ public sealed class AutomaticRecoveryUiTests : IDisposable
         public override bool Confirm(string text)
         {
             ConfirmCount++;
+            LastConfirmation = text;
             return true;
         }
         public override void Alert(string text) => Errors.Add(text);
         public override void Info(string text) { }
     }
 
-    private sealed class Session(ConsoleModel log) : IStudioSession
+    private class Session(ConsoleModel log) : IStudioSession, IResidueSession
     {
+        public List<IsolatedResidue> Items { get; } = [];
+        internal TaskCompletionSource? PauseListing { get; set; }
+        public async Task<IReadOnlyList<IsolatedResidue>> ListResiduesAsync(CancellationToken ct)
+        {
+            if (PauseListing != null)
+            {
+                PauseListing.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            return Items.ToArray();
+        }
+        public Task DeleteResidueAsync(IsolatedResidue residue, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Contains(Items, item => ReferenceEquals(item, residue));
+            Items.Remove(residue);
+            return Task.CompletedTask;
+        }
         public AutomaticRecovery Recovery { get; } = new(log);
         public bool? EnabledAtStartup { get; private set; }
         public int ManualAttempts { get; private set; }
@@ -61,6 +85,140 @@ public sealed class AutomaticRecoveryUiTests : IDisposable
     }
 
     public void Dispose() => root.Delete(true);
+
+    private sealed class WorkspaceSession(ConsoleModel log) : Session(log), IWorkspaceSession
+    {
+        public string? Loaded { get; private set; }
+        public int? StartupAtLoad { get; private set; }
+        public WorkspaceStatus LoadWorkspace(WorkspaceSettings settings)
+        {
+            StartupAtLoad = StartupAttempts;
+            Loaded = settings.Selected;
+            return new(settings, @"C:\Jobs", 8L << 30, settings.Selected == null
+                ? [] : ["Pasta escolhida indisponível. Usando a pasta padrão."]);
+        }
+        public WorkspaceStatus ChooseWorkspace(string? parent)
+        {
+            if (parent == null) return new(new(null, []), @"C:\Jobs", 8L << 30, []);
+            var path = Path.Combine(parent, "WinForge-Jobs-00000000000000000000000000000001");
+            return new(new(path, [path]), path, 40L << 30, []);
+        }
+    }
+
+    [Fact]
+    public async Task WorkspaceAppliesOnNextStartBeforeRecoveryAndWarnsAboutAnUnavailableVolume()
+    {
+        var preferences = new RecoveryPreferences(root.FullName);
+        var session = new WorkspaceSession(log);
+        var vm = new StudioViewModel(session, dialogs, log, preferences);
+        await vm.InitializeAsync();
+        dialogs.WorkspaceParent = @"E:\Laboratório";
+        await vm.ChooseWorkspaceCommand.ExecuteAsync(null);
+        string? selected = preferences.LoadSettings().Workspace.Selected;
+        Assert.NotNull(selected);
+        Assert.StartsWith(dialogs.WorkspaceParent, selected);
+        Assert.Contains("GiB livres", vm.NextWorkspace);
+        Assert.Contains(selected, vm.NextWorkspace);
+        Assert.Contains(@"C:\Jobs", vm.CurrentWorkspace);
+        Assert.Null(session.Loaded);
+        Assert.Equal(1, session.StartupAttempts);
+        Assert.Empty(vm.Review);
+        await vm.CloseAsync();
+        var laterLog = new ConsoleModel();
+        var laterSession = new WorkspaceSession(laterLog);
+        var later = new StudioViewModel(laterSession, dialogs, laterLog, preferences);
+        await later.InitializeAsync();
+        Assert.Equal(0, laterSession.StartupAtLoad);
+        Assert.Equal(selected, laterSession.Loaded);
+        Assert.True(later.WorkspaceExpanded);
+        Assert.Contains("indisponível", later.WorkspaceWarning);
+        Assert.Contains(@"C:\Jobs", later.CurrentWorkspace);
+        using (File.Open(Path.Combine(root.FullName, "preferences.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            await later.RestoreWorkspaceCommand.ExecuteAsync(null);
+        Assert.Single(dialogs.Errors);
+        Assert.Empty(later.NextWorkspace);
+        Assert.Equal(selected, preferences.LoadSettings().Workspace.Selected);
+        await later.RestoreWorkspaceCommand.ExecuteAsync(null);
+        var restored = preferences.LoadSettings().Workspace;
+        Assert.Null(restored.Selected);
+        Assert.Equal(selected, Assert.Single(restored.Known));
+        Assert.Equal(0, laterSession.ManualAttempts);
+        await later.CloseAsync();
+    }
+
+    [Fact]
+    public async Task ResidueActionsRequireExplicitReviewAndNeverAcceptAnOldOrForgedRow()
+    {
+        var session = new Session(log) { Result = MountCheck.Isolated };
+        session.Items.Add(new("isolada", "origem", DateTimeOffset.UtcNow, 8192, null));
+        session.Items.Add(new("legada", null, null, null, "Sem comprovação"));
+        var vm = new StudioViewModel(session, dialogs, log, new RecoveryPreferences(root.FullName));
+        await vm.InitializeAsync();
+        await vm.RecoverOrphansCommand.ExecuteAsync(null);
+        Assert.Equal(2, session.Items.Count);
+        Assert.False(vm.ShowingResidues);
+        await vm.ShowResiduesCommand.ExecuteAsync(null);
+        Assert.Contains("sem medição", vm.ResidueStatus);
+        var valid = vm.Residues[0];
+        await vm.DeleteResidueCommand.ExecuteAsync(new ResidueRow(valid.Item));
+        await vm.DeleteResidueCommand.ExecuteAsync(vm.Residues[1]);
+        Assert.Equal(0, dialogs.ConfirmCount);
+        await vm.DeleteResidueCommand.ExecuteAsync(valid);
+        await vm.DeleteResidueCommand.ExecuteAsync(valid);
+        Assert.Equal(1, dialogs.ConfirmCount);
+        Assert.Contains("não usa a Lixeira", dialogs.LastConfirmation);
+        Assert.Contains("duas vezes", dialogs.LastConfirmation);
+        Assert.Equal("legada", Assert.Single(vm.Residues).Item.Path);
+        Assert.Empty(dialogs.Errors);
+        await vm.CloseAsync();
+    }
+
+    [Fact]
+    public async Task RefreshReplacesStaleRowsAndKeepsVolumeTotalsAndDiagnosticIndependentOfUntrustedText()
+    {
+        var session = new Session(log) { Result = MountCheck.Isolated };
+        session.Items.Add(new(@"E:\Jobs\isolada", "origem", DateTimeOffset.UtcNow, 50, null) { Entries = 12 });
+        session.Items.Add(new(@"e:\Jobs\outra", null, null, 75, "Sem procedência"));
+        session.Items.Add(new(@"E:\Jobs\$(nome)", null, null, null, "Limite de varredura"));
+        session.Items.Add(new(@"D:\Jobs\isolada", null, null, 10, "Sem procedência"));
+        var vm = new StudioViewModel(session, dialogs, log, new RecoveryPreferences(root.FullName));
+        await vm.InitializeAsync();
+        await vm.ShowResiduesCommand.ExecuteAsync(null);
+        var rows = vm.ResidueStatus.Split('\n');
+        Assert.Equal(2, rows.Length);
+        Assert.StartsWith(@"D:\", rows[0]);
+        Assert.Contains("10 bytes", rows[0]);
+        Assert.DoesNotContain("incompleto", rows[0]);
+        Assert.StartsWith(@"E:\", rows[1]);
+        Assert.Contains("125 bytes", rows[1]);
+        Assert.Contains("1 sem medição segura", rows[1]);
+        var stale = vm.Residues[0];
+        Assert.Contains("12 entradas lidas", stale.Detail);
+        vm.CopyResidueDiagnosticCommand.Execute(null);
+        Assert.Equal("& \"$env:SystemRoot\\System32\\dism.exe\" /English /Get-MountedImageInfo", dialogs.ClipboardText);
+
+        session.PauseListing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = vm.RefreshResiduesCommand.ExecuteAsync(null);
+        await session.PauseListing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(vm.IsBusy);
+        Assert.True(log.Unknown);
+        Assert.False(vm.DeleteResidueCommand.CanExecute(stale));
+        vm.CancelCommand.Execute(null);
+        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(vm.Residues);
+        Assert.True(vm.ShowingResidues);
+        Assert.Contains("Atualizar", vm.ResidueStatus);
+
+        session.PauseListing = null;
+        session.Items.RemoveAt(2);
+        await vm.RefreshResiduesCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("incompleto", vm.ResidueStatus);
+        await vm.DeleteResidueCommand.ExecuteAsync(stale);
+        Assert.Equal(0, dialogs.ConfirmCount);
+        Assert.Equal(3, vm.Residues.Length);
+        Assert.Empty(dialogs.Errors);
+        await vm.CloseAsync();
+    }
 
     [Fact]
     public async Task ToggleIsLocalSearchableAndRestoredBeforeInitialization()

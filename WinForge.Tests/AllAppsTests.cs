@@ -24,6 +24,39 @@ public sealed class AllAppsTests : IDisposable
         return new StudioViewModel(new StudioSession(log), dialogs ?? new Dialogs(), log);
     }
 
+    private sealed class PlanDialogs(string path) : Dialogs
+    {
+        public bool Accept { get; set; }
+        public override bool Confirm(string text) => Accept;
+        public override string Save(string filter, string name) => path;
+        public override void Info(string text) => Assert.Contains(path, text);
+        public override void Alert(string text) => Assert.Fail(text);
+    }
+
+    [Fact]
+    public async Task FullOneDriveActionIsExplicitAndPersistsTheThreeIndependentDecisions()
+    {
+        var path = Path.Combine(directory.FullName, "perfil.json");
+        var dialogs = new PlanDialogs(path);
+        var model = Model(dialogs);
+        model.SelectOneDriveCommand.Execute(null);
+        Assert.Empty(model.Review);
+        dialogs.Accept = true;
+        model.SelectOneDriveCommand.Execute(null);
+        Assert.Contains("KFMBlockOptIn", model.Inspector.Technical);
+        Assert.Contains("Microsoft.OneDriveSync_8wekyb3d8bbwe", model.Inspector.Technical);
+        await model.SaveProfileCommand.ExecuteAsync(null);
+        var profile = await StudioProfile.LoadAsync(path);
+        Assert.Equal("appx-onedrive-sync", Assert.Single(profile.FirstSignInApps));
+        Assert.Equal(0, profile.Tweaks["priv-remove-onedrive"]);
+        var edits = profile.Resolve().SelectMany(t => t.Edits);
+        Assert.Contains(edits, e => e.Hive == Hive.Software && e.Key == @"Policies\Microsoft\OneDrive" &&
+            e.Name == "KFMBlockOptIn" && e.Value is 1);
+        var legacy = StudioProfile.Load("""{"Version":1,"Tweaks":{"onedrive":0}}""");
+        Assert.Single(legacy.Tweaks);
+        Assert.Empty(legacy.FirstSignInApps);
+    }
+
     [Fact]
     public void EveryCatalogAppHasOneVisibleEntryWithOrWithoutAnImage()
     {
@@ -68,12 +101,27 @@ public sealed class AllAppsTests : IDisposable
     }
 
     [Fact]
+    public void UnrelatedPublisherNeverInheritsFirstSignInChoiceOrProvisionedHint()
+    {
+        var vm = Model();
+        var first = vm.ComponentList.First();
+        first.Selected = true;
+        const string other = "5319275A.WhatsAppDesktop_1.0.0.0_x64__abcde12345678";
+        vm.SetInventory(new(new ImageAppInventory([new("Appx", other, "Provisioned", false, other)], [])));
+        var found = Assert.Single(vm.Components);
+        Assert.Null(found.SignInOption);
+        Assert.Contains("publicador", found.Hint);
+        Assert.DoesNotContain("Provisionado", first.Hint);
+        Assert.False(found.Selected);
+    }
+
+    [Fact]
     public void ChoosingWhatsAppBeforeScanningKeepsTheFirstSignInActionSeparateFromOfflineRemoval()
     {
         var vm = Model();
         var first = vm.ComponentList.First();
         first.Selected = true;
-        const string identity = "5319275A.WhatsAppDesktop_1.0.0.0_x64__abcde12345678";
+        const string identity = "5319275A.WhatsAppDesktop_1.0.0.0_x64__cv1g1gvanyjgm";
         vm.SetInventory(new(new ImageAppInventory([new("Appx", identity, "Provisioned", false, identity)], [])));
         var found = Assert.Single(vm.ComponentList, c => c.Label == "WhatsApp");
         Assert.NotNull(found.SignInOption);

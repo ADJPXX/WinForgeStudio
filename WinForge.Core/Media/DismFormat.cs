@@ -23,7 +23,8 @@ internal static class DismFormat
                 fields = new();
             }
             if (fields != null && !fields.TryAdd(key, line[(colon + 1)..].Trim()) &&
-                key is "STATE" or "SIZE" or "VERSION" or "ARCHITECTURE")
+                (key is "STATE" or "SIZE" or "VERSION" or "ARCHITECTURE" ||
+                 start == "INDEX" && key is "NAME" or "EDITION" or "SERVICEPACKBUILD" or "LANGUAGES" or "WIMBOOTABLE"))
                 throw new InvalidDataException($"O DISM informou o campo {key} mais de uma vez.");
         }
         if (fields is not null) yield return fields;
@@ -60,7 +61,42 @@ internal static class DismFormat
         string digits = Regex.Replace(size, @"[\s.,'’]", "");
         if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long bytes) || bytes <= 0)
             throw new InvalidDataException("O tamanho da edição retornado pelo DISM é inválido.");
-        return new(Index(fields["INDEX"]), Field(fields, "NAME"), version, Field(fields, "ARCHITECTURE"), bytes);
+        return new(Index(fields["INDEX"]), Field(fields, "NAME"), version, Field(fields, "ARCHITECTURE"), bytes)
+        {
+            EditionId = fields.GetValueOrDefault("EDITION", ""),
+            Languages = fields.ContainsKey("LANGUAGES") ? ImageLanguages(text) : ""
+        };
+    }
+
+    // Em /Get-ImageInfo /Index as etiquetas podem vir nas linhas seguintes, sem chave.
+    // Uma lista não reconhecida não permite concluir que um pacote está ausente.
+    private static string ImageLanguages(string text)
+    {
+        var tags = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool reading = false;
+        using var lines = new StringReader(text);
+        while (lines.ReadLine() is { } raw)
+        {
+            string line = raw.Trim();
+            int colon = line.IndexOf(':');
+            if (!reading)
+            {
+                if (colon < 0 || !line[..colon].TrimEnd().Equals("Languages", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                reading = true;
+                line = line[(colon + 1)..].Trim();
+            }
+            else if (colon >= 0 || line.Equals("The operation completed successfully.", StringComparison.OrdinalIgnoreCase))
+                break;
+            foreach (string item in line.Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                const string marker = "(Default)";
+                var tag = item.EndsWith(marker, StringComparison.OrdinalIgnoreCase) ? item[..^marker.Length].TrimEnd() : item;
+                if (!Regex.IsMatch(tag, @"\A[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})+\z")) return "";
+                tags.Add(tag);
+            }
+        }
+        return string.Join(";", tags);
     }
 
     public static MountedWim[] Mounts(string text)
@@ -103,11 +139,11 @@ internal static class DismFormat
         return result.ToArray();
     }
 
-    public static IEnumerable<Component> Components(string kind, string text)
+    public static IEnumerable<Component> Components(string kind, string text, bool requireComplete = false)
     {
         if (kind == "Appx")
         {
-            var (apps, warning) = ProvisionedApps(text);
+            var (apps, warning) = ProvisionedApps(text, requireComplete);
             if (warning != null) throw new InvalidDataException(warning);
             foreach (var app in apps) yield return app;
             yield break;
@@ -141,7 +177,7 @@ internal static class DismFormat
 
     // Somente PackageName identifica o pacote que o DISM pode remover. Nunca reconstruir
     // o nome a partir de DisplayName, da versão do catálogo ou da pasta WindowsApps.
-    internal static (Component[] Apps, string? Warning) ProvisionedApps(string text)
+    internal static (Component[] Apps, string? Warning) ProvisionedApps(string text, bool requireComplete = true)
     {
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int labels = 0, names = 0;
@@ -150,6 +186,8 @@ internal static class DismFormat
         while (lines.ReadLine() is { } raw)
         {
             string line = raw.Trim().TrimStart('\uFEFF');
+            if (line.Length == 0) continue;
+            if (success && requireComplete) invalid = true;
             int pos = line.IndexOf(':');
             if (pos < 0)
             {
@@ -174,6 +212,8 @@ internal static class DismFormat
             warning = "Lista Appx incompleta. O DISM não informou uma identidade de pacote válida para cada aplicativo.";
         else if (ids.Count == 0 && !(empty && success))
             warning = "Não foi possível reconhecer a lista de aplicativos do DISM. Não há confirmação de que a edição esteja sem aplicativos.";
+        else if (requireComplete && !success)
+            warning = "A saída Appx do DISM terminou sem confirmação de sucesso. Não é seguro salvar a imagem.";
         return (ids.Select(id => Describe("Appx", id, "Provisioned")).ToArray(), warning);
     }
 }
@@ -199,7 +239,8 @@ internal static class DismCommands
         "bitlocker", "secureboot", "codeintegrity", "microsoft.windows.client.cbs", "language.basic",
         "bootmgr", "credentialprovider", "ueficapsule", "kernel", "edition~", "baseos", "client-drivers",
         "deployment-image-servicing", "windows-setup-", "windows-recovery", "windows-servicing",
-        "microsoftwindows.client.aix", "Windows.Client.ShellComponents",
+        "microsoftwindows.client.aix", "microsoftwindows.client.cbs", "microsoftwindows.client.core",
+        "Windows.Client.ShellComponents",
         "Edge.Webview2.Platform", "Microsoft-Edge-WebView-FOD-Package"
     ];
 

@@ -60,8 +60,10 @@ public sealed class OfflineRegistry
             current = Path.Combine(current, part);
             // A cópia do instalador do OneDrive pode não existir nesta arquitetura.
             try { WimPath.CheckEntry(current); }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                System.Diagnostics.Trace.TraceInformation("Entrada opcional ausente na imagem. {0}", current);
+            }
         }
         return current;
     }
@@ -143,6 +145,7 @@ internal sealed class WindowsHiveAccess(MediaEngine engine) : IHiveAccess
             catch (InvalidOperationException ex) when (load && attempt < 3 && !Failure.HasUnconfirmedProcess(ex)
                 && !IsLoaded(args[1].Split('_')[1]))
             {
+                System.Diagnostics.Trace.TraceWarning("Carga temporária da hive falhou na tentativa {0}. {1}", attempt + 1, ex.Message);
                 await Task.Delay(250 << attempt, ct).ConfigureAwait(false);
             }
         }
@@ -159,8 +162,13 @@ internal sealed class WindowsHiveAccess(MediaEngine engine) : IHiveAccess
     {
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using var select = machine.OpenSubKey(OfflineRegistry.Root(token)[5..] + @"\Select");
-        return select?.GetValue("Default") as int? ?? select?.GetValue("Current") as int? ?? 0;
+        return SelectControlSet(select?.GetValue("Default"), select?.GetValue("Current"));
     }
+
+    // Default é o conjunto escolhido para o próximo boot. Não assumir 001 em uma hive incompleta.
+    internal static int SelectControlSet(object? preferred, object? current) =>
+        preferred is int next and >= 1 and <= 999 ? next :
+        current is int active and >= 1 and <= 999 ? active : 0;
 
     public void Write(string token, string relative, Edit edit)
     {
@@ -181,6 +189,8 @@ internal sealed class WindowsHiveAccess(MediaEngine engine) : IHiveAccess
             ?? throw new IOException("A hive não foi carregada.");
         using var sub = service ? hive.OpenSubKey(relative, true) : hive.CreateSubKey(relative);
         if (sub == null) throw new InvalidDataException($"Serviço ausente nesta edição. Desmarque {relative}.");
+        if (service && (sub.GetValue("Start") is not int || sub.GetValueKind("Start") != RegistryValueKind.DWord))
+            throw new InvalidDataException($"O serviço {relative} não possui um valor Start DWORD. Alteração bloqueada.");
         sub.SetValue(edit.Name, edit.Value, type);
     }
 }

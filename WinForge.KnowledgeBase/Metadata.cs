@@ -22,6 +22,7 @@ public interface ICatalogEntry
     RiskLevel RiskLevel { get; }
     SupportedOS[] SupportedOS { get; }
     int? LastBuild { get; }
+    PolicyRequirements? PolicyRequirements => Catalog.RequirementsFor(Id);
     TechnicalImplementation TechnicalImplementation { get; }
     string[] SearchKeywords { get; }
 }
@@ -67,6 +68,7 @@ internal record EntryInfo(string Id, string Subcategory, SupportedOS[] Systems, 
 
 public partial record TweakDefinition : ICatalogEntry
 {
+    internal string? PinLayout { get; init; }
     internal string PreviousId { get; init; } = Id;
     public string Title => Help.Title;
     public string Category => Help.Category;
@@ -161,18 +163,6 @@ public static partial class Catalog
             _ => false
         });
 
-    // O limite de versão refina o campo Win11 para componentes descontinuados.
-    public static int? LastBuildFor(string id) => id switch
-    {
-        "capability-wordpad" or "appx-mixed-reality-portal" => 22631,
-        "capability-quick-assist-legacy" => 22571,
-        _ => null
-    };
-
-    public static bool SupportsBuild(Help help, int build) =>
-        SupportsBuild(help.SupportedOS, build) && !(build > LastBuildFor(help.Id)) &&
-        (help.Id != "priv-managed-edge-uninstall" || build == 19045 || build >= 22631);
-
     private static readonly Lazy<Dictionary<string, TweakDefinition>> TweakIndex = new(() =>
     {
         var index = new Dictionary<string, TweakDefinition>(StringComparer.Ordinal);
@@ -237,7 +227,7 @@ public static partial class Catalog
         return new("Registry")
         {
             Registry = t.Edits.Select(ConvertEdit).ToArray(),
-            WriteFiles = t.PreviousId == "minimal-pins" ? new Dictionary<string, string> { [StartLayoutPath] = StartLayout } : null,
+            WriteFiles = t.PreviousId == "minimal-pins" ? new Dictionary<string, string> { [StartLayoutPath] = t.PinLayout ?? StartLayout } : null,
             RemoveFiles = t.PreviousId == "onedrive" ? [@"Windows\System32\OneDriveSetup.exe", @"Windows\SysWOW64\OneDriveSetup.exe"] : null
         };
     }

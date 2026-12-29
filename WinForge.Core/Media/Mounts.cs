@@ -23,8 +23,8 @@ public sealed partial class MediaEngine
             // Uma pasta de montagem jamais pode ser apagada de forma recursiva.
             Directory.Delete(directory, recursive: false);
         }
-        catch (DirectoryNotFoundException) { }
-        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { return; }
+        catch (FileNotFoundException) { return; }
     }
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -40,32 +40,30 @@ public sealed partial class MediaEngine
     internal static bool NeedsMountServer(string[] args) =>
         args is ["/Mount-Image" or "/Remount-Image", ..];
 
+    internal Task RequireResiduesIdleAsync(string jobs, CancellationToken ct) =>
+        new OrphanCleanupService(DismAsync, message => Report("Montagens", message))
+            .RequireWorkspaceIdleAsync(jobs, ct);
+
     // Não compartilhar um escopo entre imagens ou com o inventário e as demais
     // ferramentas. A recuperação no catch do gerente usa o mesmo escopo da montagem.
-    private async Task WithMountProcessesAsync(Func<WimMountManager, Task> operation)
+    private Task WithMountProcessesAsync(Func<WimMountManager, Task> operation)
     {
-        var lifetime = new MountProcessLifetime();
+        MountProcessLifetime? lifetime = null;
         Task<string> Run(string stage, CancellationToken token, params string[] args) =>
             NeedsMountServer(args)
                 ? ExecuteAsync(Path.Combine(Environment.SystemDirectory, "dism.exe"), ["/English", .. args],
-                    stage, token, mountLifetime: lifetime)
+                    stage, token, mountLifetime: lifetime ??= new MountProcessLifetime())
                 : DismAsync(stage, token, args);
 
-        Exception? primary = null;
-        try
+        // A recuperação pode visitar vários diários legados. Cada imagem precisa
+        // de um escopo próprio, encerrado pelo gerente ainda sob o lock de .winforge.
+        ValueTask ReleaseAsync()
         {
-            var manager = new WimMountManager(Run, message => Report("Montagens", message));
-            await operation(manager).ConfigureAwait(false);
+            var retained = lifetime;
+            lifetime = null;
+            return retained?.DisposeAsync() ?? ValueTask.CompletedTask;
         }
-        catch (Exception error) { primary = error; throw; }
-        finally
-        {
-            try { await lifetime.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception release) when (primary != null)
-            {
-                throw new AggregateException("Falha na montagem e no encerramento dos auxiliares do DISM.", primary, release);
-            }
-        }
+        return operation(new WimMountManager(Run, message => Report("Montagens", message), ReleaseAsync));
     }
 
     /// <summary>O callback deve aguardar todo o trabalho e fechar seus arquivos antes de retornar.</summary>
@@ -88,7 +86,7 @@ public sealed partial class MediaEngine
     }
 
     /// <summary>A sessão deve liberar primeiro todas as hives da área de trabalho.</summary>
-    public Task RecoverAsync(string workspace, CancellationToken ct) => RecoverAsync(workspace, ct, true);
+    public Task RecoverAsync(string workspace, CancellationToken ct) => RecoverAsync(workspace, ct, false);
 
     internal Task RecoverAsync(string workspace, CancellationToken ct, bool allowGlobalCleanup)
     {

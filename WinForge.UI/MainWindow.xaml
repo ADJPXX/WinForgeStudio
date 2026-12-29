@@ -112,13 +112,39 @@
   <Style x:Key="InspectorSection" TargetType="TextBlock" BasedOn="{StaticResource Sub}">
    <Setter Property="FontSize" Value="14"/><Setter Property="Margin" Value="0,19,0,5"/>
   </Style>
+  <Style x:Key="SetupNotice" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+   <Setter Property="Text" Value="{Binding SetupNotice}"/>
+   <Setter Property="Foreground" Value="{StaticResource Warm}"/>
+   <Setter Property="Background" Value="#14FFB45C"/>
+   <Setter Property="Padding" Value="12,8"/>
+   <Setter Property="Margin" Value="0,0,0,10"/>
+   <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+   <Style.Triggers>
+    <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+   </Style.Triggers>
+  </Style>
   <DataTemplate x:Key="ProfileIcon">
    <Grid Width="{DynamicResource TileIconSize}" Height="{DynamicResource TileIconSize}">
     <Border CornerRadius="9" Background="{Binding Tint}" Opacity=".11"/>
     <local:Symbol NameKey="{Binding Icon}" Width="21" Height="21" Foreground="{Binding Tint}" HorizontalAlignment="Center"/>
    </Grid>
   </DataTemplate>
+  <DataTemplate x:Key="StartPinEditor">
+   <StackPanel Margin="12,4,12,12">
+    <TextBlock Style="{StaticResource Caption}" Text="Escolha pelo menos um atalho. Fixar um app não o instala."/>
+    <ItemsControl ItemsSource="{Binding Pins}">
+     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+     <ItemsControl.ItemTemplate>
+      <DataTemplate>
+       <CheckBox Content="{Binding Title}" IsChecked="{Binding Selected}" IsEnabled="{Binding CanChange}"
+                 AutomationProperties.Name="{Binding Title}" Margin="0,9,16,2"/>
+      </DataTemplate>
+     </ItemsControl.ItemTemplate>
+    </ItemsControl>
+   </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="Choice">
+   <StackPanel>
    <Border MouseLeftButtonUp="ToggleChoice">
     <Border.Style><Style TargetType="Border" BasedOn="{StaticResource Row}">
      <Style.Triggers>
@@ -133,12 +159,23 @@
      <ComboBox DockPanel.Dock="Right" Visibility="{Binding IsService,Converter={StaticResource Vis}}" Width="122" Margin="6,0,0,0" VerticalAlignment="Center" ItemsSource="{Binding Modes}" SelectedIndex="{Binding Mode}"/>
      <StackPanel VerticalAlignment="Center">
       <TextBlock Text="{Binding Label}" TextWrapping="Wrap" FontWeight="SemiBold"/>
-      <TextBlock Style="{StaticResource Caption}" Text="{Binding Hint}" FontSize="12" Margin="0,3,0,0"/>
+      <TextBlock x:Name="ChoiceHint" Style="{StaticResource Caption}" Text="{Binding Hint}" FontSize="12" Margin="0,3,0,0"/>
       <TextBlock x:Name="SignInNote" Visibility="Collapsed" Text="Remoção já marcada em Iniciar e promoções" TextWrapping="Wrap" Foreground="{StaticResource Accent}" FontSize="12"/>
      </StackPanel>
     </DockPanel>
    </Border>
+    <ContentPresenter x:Name="PinEditor" Visibility="Collapsed"/>
+   </StackPanel>
    <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding HasPins}" Value="True">
+     <Setter TargetName="ChoiceHint" Property="Foreground" Value="#FFCC88"/>
+     <Setter TargetName="ChoiceHint" Property="FontWeight" Value="SemiBold"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding ShowPins}" Value="True">
+     <Setter TargetName="PinEditor" Property="ContentTemplate" Value="{StaticResource StartPinEditor}"/>
+     <Setter TargetName="PinEditor" Property="Content" Value="{Binding}"/>
+     <Setter TargetName="PinEditor" Property="Visibility" Value="Visible"/>
+    </DataTrigger>
     <DataTrigger Binding="{Binding InformationOnly}" Value="True">
      <Setter TargetName="AppChoice" Property="Visibility" Value="Collapsed"/>
      <Setter TargetName="RiskBadge" Property="Visibility" Value="Collapsed"/>
@@ -217,6 +254,14 @@
        <TextBlock Text="Abrir logs" Width="132" Margin="12,0,0,0" Visibility="{DynamicResource ShowNav}"/>
       </StackPanel>
      </Button>
+     <Border Tag="{x:Static local:Guide.Diagnostic}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
+      <Button Style="{StaticResource Quiet}" Command="{Binding ExportDiagnosticCommand}" ToolTip="Exportar diagnóstico em um novo ZIP local" AutomationProperties.Name="Exportar diagnóstico">
+       <StackPanel Orientation="Horizontal">
+        <local:Symbol NameKey="save" Width="17" Height="17"/>
+        <TextBlock Text="Exportar diagnóstico" Width="132" TextWrapping="Wrap" Margin="12,0,0,0" Visibility="{DynamicResource ShowNav}"/>
+       </StackPanel>
+      </Button>
+     </Border>
     </StackPanel>
     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Kicker}" Text="PROJETO" FontSize="11" Foreground="#8694A9" Margin="13,17,0,8" Visibility="{DynamicResource ShowSections}"/>
     <ListBox x:Name="Navigation" Margin="0,3,0,0" IsEnabled="{Binding Idle}" ItemsSource="{Binding Nav}" SelectedIndex="{Binding Page}" PreviewMouseDown="NavClick" ItemContainerStyle="{StaticResource NavItem}" AutomationProperties.Name="Seções do projeto">
@@ -279,12 +324,63 @@
      <DockPanel>
       <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0"
               Tag="{x:Static local:Guide.AutoRecovery}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
-       <DockPanel>
+       <StackPanel>
+        <Expander Header="Pasta de trabalho" IsExpanded="{Binding WorkspaceExpanded,Mode=TwoWay}"
+                  Foreground="{StaticResource Fg}" Margin="2,0,2,6" Tag="{x:Static local:Guide.Workspace}"
+                  MouseEnter="Inspect" GotKeyboardFocus="Inspect">
+         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="124">
+          <StackPanel Margin="4,5,10,4">
+           <TextBlock Text="{Binding CurrentWorkspace}" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+           <TextBlock Text="{Binding NextWorkspace}" TextWrapping="Wrap" Foreground="{StaticResource Accent}"
+                      FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+           <TextBlock Text="{Binding WorkspaceWarning}" Foreground="{StaticResource Warm}" FontSize="12"
+                      TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+           <WrapPanel Margin="0,4,0,0">
+            <Button x:Name="WorkspaceChooser" Command="{Binding ChooseWorkspaceCommand}" Style="{StaticResource Small}"
+                    Content="Escolher pasta…" ToolTip="Escolha uma pasta NTFS local. A troca vale ao reabrir o aplicativo."/>
+            <Button Command="{Binding RestoreWorkspaceCommand}" Style="{StaticResource Small}" Margin="7,0,0,0"
+                    Content="Restaurar padrão" ToolTip="Volta à pasta padrão ao reabrir o WinForge. As cópias anteriores ficam preservadas."/>
+            <Button Style="{StaticResource HelpButton}" Tag="{x:Static local:Guide.Workspace}"/>
+           </WrapPanel>
+          </StackPanel>
+         </ScrollViewer>
+        </Expander>
+        <StackPanel Margin="0,0,0,8" Visibility="{Binding ShowingResidues,Converter={StaticResource Vis}}">
+         <DockPanel Margin="0,0,0,6" Tag="{x:Static local:Guide.Residues}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
+          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="6,0,0,0" VerticalAlignment="Center"
+                  Content="Atualizar" Command="{Binding RefreshResiduesCommand}" AutomationProperties.Name="Atualizar resíduos"
+                  ToolTip="Conferir as pastas isoladas e medir o tamanho por volume novamente."/>
+          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="6,0,0,0" VerticalAlignment="Center"
+                  Content="Copiar comando" Command="{Binding CopyResidueDiagnosticCommand}"
+                  AutomationProperties.Name="Copiar comando de diagnóstico das montagens"
+                  ToolTip="Copia uma consulta de leitura do DISM para o PowerShell. Não executa o comando."/>
+          <ScrollViewer MaxHeight="68" VerticalAlignment="Center" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+           <TextBlock Text="{Binding ResidueStatus}" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
+          </ScrollViewer>
+         </DockPanel>
+         <ListBox ItemsSource="{Binding Residues}" Style="{StaticResource Items}" MaxHeight="138" AutomationProperties.Name="Pastas isoladas">
+          <ListBox.ItemTemplate><DataTemplate>
+           <DockPanel Margin="4,4,4,7" MouseEnter="Inspect" GotKeyboardFocus="Inspect" Tag="{Binding Help}">
+            <Button Content="Excluir…" Style="{StaticResource Small}" DockPanel.Dock="Right" IsEnabled="{Binding Item.CanDelete}"
+                    Command="{Binding DataContext.DeleteResidueCommand,RelativeSource={RelativeSource AncestorType=Window}}"
+                    CommandParameter="{Binding}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+            <StackPanel>
+             <TextBlock Text="{Binding Item.Path}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Item.Path}"/>
+             <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Style="{StaticResource Caption}"/>
+            </StackPanel>
+           </DockPanel>
+          </DataTemplate></ListBox.ItemTemplate>
+         </ListBox>
+        </StackPanel>
+        <DockPanel>
         <Button DockPanel.Dock="Right" Style="{StaticResource HelpButton}" Tag="{x:Static local:Guide.AutoRecovery}"/>
+        <Button x:Name="ResidueButton" DockPanel.Dock="Right" Content="Resíduos" Command="{Binding ShowResiduesCommand}"
+                Tag="{x:Static local:Guide.Residues}" MouseEnter="Inspect" GotKeyboardFocus="Inspect"
+                Style="{StaticResource Small}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Mostrar ou fechar a lista de pastas isoladas e o espaço ocupado."/>
         <Button x:Name="CleanupNow" DockPanel.Dock="Right" Command="{Binding RecoverOrphansCommand}"
                 Content="Limpar agora" Margin="14,0,0,0" VerticalAlignment="Center" Style="{StaticResource Small}"
                 Tag="{x:Static local:Guide.Recovery}" MouseEnter="Inspect" GotKeyboardFocus="Inspect"
-                ToolTip="Verifica as sessões do WinForge e tenta liberar as montagens interrompidas agora."/>
+                ToolTip="Verifica também as pastas de trabalho anteriores e tenta liberar as montagens interrompidas. Os resíduos isolados ficam preservados."/>
         <Button x:Name="RecoveryToggle" Command="{Binding ToggleRecoveryCommand}" Cursor="Hand"
                 AutomationProperties.Name="Recuperação automática" AutomationProperties.ItemStatus="{Binding RecoveryState}"
                 ToolTip="Ativa as tentativas automáticas e repete a verificação se houver uma pendência. A geração da ISO não é repetida.">
@@ -320,6 +416,7 @@
          </Button.Template>
         </Button>
        </DockPanel>
+       </StackPanel>
       </Border>
       <Grid>
       <ScrollViewer x:Name="Welcome" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center" Visibility="{Binding NeedsSource,Converter={StaticResource Vis}}">
@@ -485,6 +582,7 @@
           <WrapPanel Margin="0,0,0,9">
            <Button Content="Abrir imagem" Visibility="{Binding NeedsSource,Converter={StaticResource Vis}}" Style="{StaticResource PrimaryButton}" Command="{Binding OpenCommand}" Margin="0,0,8,0"/>
            <Button Content="{Binding PromotionsButton}" Style="{StaticResource Small}" Command="{Binding TogglePromotionsCommand}" Margin="0,0,8,0" Tag="{x:Static local:Guide.Promotions}" MouseEnter="Inspect" GotKeyboardFocus="Inspect"/>
+           <Button Content="Remoção completa do OneDrive" Style="{StaticResource Small}" Command="{Binding SelectOneDriveCommand}" Visibility="{Binding ShowPromotionSelection,Converter={StaticResource Vis}}" Margin="0,0,8,0" Tag="{Binding OneDrivePlan}" MouseEnter="Inspect" GotKeyboardFocus="Inspect" ToolTip="Revisar instaladores, pacote, sincronização e backup das pastas conhecidas"/>
            <Button Content="Selecionar promoções" Command="{Binding SelectPromotionsCommand}" Visibility="{Binding ShowPromotionSelection,Converter={StaticResource Vis}}" Style="{StaticResource Small}" Margin="0,0,8,0" Tag="{x:Static local:Guide.Promotions}" MouseEnter="Inspect" GotKeyboardFocus="Inspect" ToolTip="Marcar WhatsApp, Adobe Express, LinkedIn, Spotify e reduzir sugestões. Confira o plano antes de aceitar."/>
            <Button Content="Marcar filtrados" Command="{Binding SelectFilteredAppsCommand}" CommandParameter="select" Visibility="{Binding ShowAppSelection,Converter={StaticResource Vis}}" Style="{StaticResource Small}" Margin="0,0,8,0"/>
            <Button Content="Desmarcar filtrados" Command="{Binding SelectFilteredAppsCommand}" CommandParameter="clear" Visibility="{Binding ShowAppSelection,Converter={StaticResource Vis}}" Style="{StaticResource Link}" Margin="0,0,8,0"/>
@@ -538,8 +636,9 @@
        <DockPanel Margin="0,0,0,9"><Button Content="+  Arquivo local" Command="{Binding LocalCommand}" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"/>
         <TextBlock Text="Fila de instalação" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0"/></DockPanel>
        <TextBlock Style="{StaticResource Caption}" Text="Arraste pela alça para ordenar. Requisitos devem vir antes dos programas que os utilizam." Margin="0,0,0,11"/>
-       <ItemsControl x:Name="QueueList" ItemsSource="{Binding Queue}">
-        <ItemsControl.ItemTemplate><DataTemplate>
+       <ListBox x:Name="QueueList" ItemsSource="{Binding Queue}" Style="{StaticResource Items}" MaxHeight="390"
+                VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Fila de instalação">
+        <ListBox.ItemTemplate><DataTemplate>
          <Border Style="{StaticResource Interactive}" AllowDrop="True" Drop="DropApp" DragOver="OverApp" Padding="12">
           <DockPanel>
            <TextBlock Text="&#xE700;" FontFamily="Segoe MDL2 Assets" Foreground="{StaticResource Muted}" Cursor="SizeAll" VerticalAlignment="Center" Margin="0,0,12,0" MouseMove="DragApp"/>
@@ -557,13 +656,13 @@
            </StackPanel>
           </DockPanel>
          </Border>
-        </DataTemplate></ItemsControl.ItemTemplate>
-       </ItemsControl>
+        </DataTemplate></ListBox.ItemTemplate>
+       </ListBox>
        <Border Style="{StaticResource CardBox}" Padding="3" Background="{StaticResource Panel}" Margin="0,0,0,2">
         <ItemsControl ItemsSource="{Binding AppOptions}" ItemTemplate="{StaticResource Field}"/>
        </Border>
        <TextBlock Text="Catálogo para Windows x64" Style="{StaticResource Sub}"/>
-       <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,10" Text="O download dos itens adicionados ocorre durante a criação da ISO."/>
+       <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,10" Text="Downloads na criação da ISO. O WinGet usa a versão disponível e ignora dependências (--skip-dependencies). Inclua os pré-requisitos antes do programa. Visual C++ AIO é de terceiros (abbodi1406/vcredist)."/>
        <ItemsControl x:Name="ProgramList" ItemsSource="{Binding SoftwareCatalog}"><ItemsControl.ItemTemplate><DataTemplate>
         <Border Style="{StaticResource Row}" Padding="13,11">
          <DockPanel>
@@ -577,18 +676,21 @@
      </ScrollViewer></TabItem>
      <TabItem>
       <Grid>
-       <Grid.RowDefinitions><RowDefinition Height="1.65*" MinHeight="100"/><RowDefinition Height="8"/><RowDefinition Height="*" MinHeight="100"/></Grid.RowDefinitions>
-       <ScrollViewer VerticalScrollBarVisibility="Auto">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="1.65*" MinHeight="100"/><RowDefinition Height="8"/><RowDefinition Height="*" MinHeight="100"/></Grid.RowDefinitions>
+       <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="132">
+        <TextBlock Style="{StaticResource SetupNotice}"/>
+       </ScrollViewer>
+       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
         <Border Style="{StaticResource CardBox}" Padding="3" Background="{StaticResource Panel}" Margin="0,0,4,0">
          <ItemsControl x:Name="FieldList" ItemsSource="{Binding Options}" ItemTemplate="{StaticResource Field}"/>
         </Border>
        </ScrollViewer>
-       <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Height="8" Background="Transparent" Cursor="SizeNS">
+       <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Height="8" Background="Transparent" Cursor="SizeNS">
         <GridSplitter.Template><ControlTemplate TargetType="GridSplitter">
          <Grid Background="Transparent"><Border Background="#52627C" CornerRadius="2" Height="3" Width="54" VerticalAlignment="Center"/></Grid>
         </ControlTemplate></GridSplitter.Template>
        </GridSplitter>
-       <DockPanel Grid.Row="2" Margin="0,7,0,0">
+       <DockPanel Grid.Row="3" Margin="0,7,0,0">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,7">
          <local:Symbol NameKey="code" Foreground="{StaticResource Accent}" Width="16" Height="16" Margin="0,0,8,0"/>
          <TextBlock Text="autounattend.xml" FontFamily="Consolas" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
@@ -613,10 +715,16 @@
         <StackPanel><TextBlock Text="Atualizações" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,5"/><TextBlock Style="{StaticResource Caption}" Text="Adicione os pré-requisitos da edição principal primeiro."/></StackPanel>
        </DockPanel></Border>
        <TextBlock Style="{StaticResource Sub}" Text="Arquivos selecionados" Visibility="{Binding HasIntegrations,Converter={StaticResource Vis}}"/>
-       <ItemsControl ItemsSource="{Binding Integrations}"><ItemsControl.ItemTemplate><DataTemplate>
+       <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="{Binding HasIntegrations,Converter={StaticResource Vis}}"
+         Text="No Windows, as atualizações entram antes dos drivers. Reordene cada grupo para integrar os pré-requisitos primeiro. A ordem fica salva no JSON."/>
+       <ListBox ItemsSource="{Binding Integrations}" Style="{StaticResource Items}" MaxHeight="410"
+                VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                AutomationProperties.Name="Drivers e atualizações"><ListBox.ItemTemplate><DataTemplate>
         <Border Style="{StaticResource Interactive}"><StackPanel>
          <DockPanel>
           <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="Remover" Command="{Binding DataContext.RemoveIntegrationCommand,RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="Descer" Command="{Binding DataContext.LaterCommand,RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
+          <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="Subir" Command="{Binding DataContext.EarlierCommand,RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"/>
           <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold"/>
          </DockPanel>
          <TextBlock Text="{Binding Path}" Style="{StaticResource Caption}" Margin="0,5,0,0"/>
@@ -625,7 +733,7 @@
           <CheckBox Content="Windows  ·  install.wim" IsChecked="{Binding ToInstall}"/>
          </WrapPanel>
         </StackPanel></Border>
-       </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+       </DataTemplate></ListBox.ItemTemplate></ListBox>
       </StackPanel>
      </ScrollViewer></TabItem>
      <TabItem><ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -662,7 +770,17 @@
        </ItemsControl>
       </StackPanel>
      </ScrollViewer></TabItem>
-     <TabItem>
+     <TabItem><DockPanel>
+      <Border DockPanel.Dock="Top" Visibility="{Binding HasOneDriveNotice,Converter={StaticResource Vis}}"
+              Background="#14FFB45C" Padding="12,9" Margin="0,0,0,10" CornerRadius="8"
+              Tag="{Binding OneDrivePlan}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
+       <StackPanel>
+        <TextBlock Text="{Binding OneDriveNotice}" Foreground="{StaticResource Warm}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <Button Content="Ativar remoção completa (3 ações)" Command="{Binding SelectOneDriveCommand}"
+                Style="{StaticResource Small}" HorizontalAlignment="Left" Margin="0,6,0,0"
+                ToolTip="Revise as três ações antes de confirmar. O arquivo JSON original permanece intacto."/>
+       </StackPanel>
+      </Border>
       <ItemsControl x:Name="ReviewList" ItemsSource="{Binding ReviewItems}"
                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Standard"
                     VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0.5">
@@ -691,6 +809,12 @@
               <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" Margin="0,5,0,0"/>
              </StackPanel>
             </DockPanel>
+            <TextBlock Style="{StaticResource SetupNotice}"/>
+            <Border Visibility="{Binding HasEditionNotice,Converter={StaticResource Vis}}" BorderBrush="{StaticResource Warm}"
+                    BorderThickness="3,0,0,0" Background="#14FFB45C" Padding="12,9" Margin="0,0,0,14">
+             <TextBlock Text="{Binding EditionNotice}" Foreground="{StaticResource Warm}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </Border>
+            <Button Content="Abrir imagem para o perfil" Visibility="{Binding NeedsSource,Converter={StaticResource Vis}}" Command="{Binding OpenCommand}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
             <DockPanel Margin="0,0,0,14" Visibility="{Binding HasPendingRemovals,Converter={StaticResource Vis}}">
              <Button DockPanel.Dock="Right" Command="{Binding ScanAppsCommand}" Content="Conferir apps" Style="{StaticResource Small}" ToolTip="Opcional. Monta a edição para revisar as versões dos pacotes antes de gerar." Margin="10,0,0,0"/>
              <TextBlock Text="{Binding PendingNotice}" Foreground="{StaticResource Accent}" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -699,15 +823,32 @@
              <Button Style="{StaticResource PrimaryButton}" Content="Gerar ISO" ToolTip="Cria a mídia de instalação com boot e as personalizações escolhidas." IsEnabled="{Binding HasIso}" Command="{Binding GenerateCommand}" CommandParameter="iso"/>
              <Button Content="Exportar WIM" Margin="8,0" ToolTip="Salva a imagem do Windows em WIM para edição posterior, sem o restante da mídia." IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="wim"/>
              <Button Content="Exportar ESD" ToolTip="Salva a imagem do Windows em ESD com maior compressão, sem o restante da mídia." IsEnabled="{Binding HasSource}" Command="{Binding GenerateCommand}" CommandParameter="esd"/>
+             <Button Content="Conferir plano" Margin="8,0,0,0" IsEnabled="{Binding HasSource}" Command="{Binding PreviewPlanCommand}"
+                ToolTip="Lê os valores anteriores na imagem original. Pode montar o WIM em modo de leitura e demorar vários minutos. Nenhuma alteração será salva."/>
             </WrapPanel>
-            <TextBlock Text="A ISO usa a mídia original e o gravador integrado do Windows. WIM e ESD avulsos não incluem XML, boot ou programas." Style="{StaticResource Caption}" Margin="0,11,0,0"/>
+            <TextBlock Text="A ISO usa a mídia original e o gravador selecionado abaixo. WIM e ESD avulsos não incluem XML, boot ou programas." Style="{StaticResource Caption}" Margin="0,11,0,0"/>
            </StackPanel>
           </Border>
           <TextBox Text="{Binding Product,Mode=OneWay}" IsReadOnly="True" Visibility="{Binding IsLoaded,Converter={StaticResource Vis}}" TextWrapping="Wrap" Foreground="{StaticResource Accent}" FontFamily="Consolas" Margin="0,0,0,10"/>
+          <TextBox Text="{Binding PreviewText,Mode=OneWay}" IsReadOnly="True" Visibility="{Binding HasPreview,Converter={StaticResource Vis}}"
+                   FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" MaxHeight="330" MinHeight="110" Padding="12"
+                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Margin="0,0,0,14"
+                   AutomationProperties.Name="Prévia da imagem e valores do Registro"/>
           <TextBlock Style="{StaticResource Sub}" Text="Opções da ISO"/>
           <Border Style="{StaticResource CardBox}" Padding="3" Background="{StaticResource Panel}" Margin="0,0,0,6">
            <StackPanel>
+            <WrapPanel Margin="12,8" Tag="{x:Static local:Guide.IsoWriterOptions}" MouseEnter="Inspect" GotKeyboardFocus="Inspect">
+             <StackPanel Margin="0,0,12,4">
+              <TextBlock Text="Gravador" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+              <ComboBox Width="200" ItemsSource="{Binding Writers}" SelectedIndex="{Binding WriterIndex}" AutomationProperties.Name="Gravador da ISO"/>
+             </StackPanel>
+             <StackPanel Margin="0,0,0,4">
+              <TextBlock Text="Rótulo da ISO" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+              <TextBox Width="175" Text="{Binding VolumeLabel,UpdateSourceTrigger=PropertyChanged}" MaxLength="15" AutomationProperties.Name="Rótulo da ISO" ToolTip="Até 15 letras sem acentos, números, ponto ou sublinhado."/>
+             </StackPanel>
+            </WrapPanel>
             <ContentControl Content="{Binding Compression}" ContentTemplate="{StaticResource Choice}"/>
+            <ContentControl Content="{Binding Split}" ContentTemplate="{StaticResource Choice}"/>
             <ContentControl Content="{Binding Prompt}" ContentTemplate="{StaticResource Choice}"/>
            </StackPanel>
           </Border>
@@ -716,7 +857,7 @@
         </DataTemplate>
        </ItemsControl.Resources>
       </ItemsControl>
-     </TabItem>
+     </DockPanel></TabItem>
      <TabItem><DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
        <TextBlock Text="{Binding Results.Count,StringFormat={}{0} resultados}" Style="{StaticResource Caption}" VerticalAlignment="Center" DockPanel.Dock="Left"/><ComboBox ItemsSource="{Binding Risks}" SelectedIndex="{Binding RiskIndex}" Width="149" HorizontalAlignment="Right"/>
@@ -733,7 +874,8 @@
     </TabControl>
   </Grid>
   <Border Grid.Row="1" Grid.Column="1" Background="#0C1017" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="16,8" VerticalAlignment="Bottom" Visibility="{Binding Log.Expanded,Converter={StaticResource Vis}}">
-   <ListBox x:Name="ConsoleLines" ItemsSource="{Binding Log.Lines}" Height="140" FontFamily="Consolas" FontSize="12" Foreground="#C3D6EF">
+   <ListBox x:Name="ConsoleLines" ItemsSource="{Binding Log.Lines}" Height="140" FontFamily="Consolas" FontSize="12" Foreground="#C3D6EF"
+            VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
     <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Padding="3,2"/></DataTemplate></ListBox.ItemTemplate>
    </ListBox>
   </Border>

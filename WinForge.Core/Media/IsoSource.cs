@@ -89,7 +89,9 @@ public sealed partial class MediaEngine
         RequireAdmin();
         iso = ExistingFile(iso, ".iso");
         destination = Vacant(destination);
-        CheckSpace(destination, new FileInfo(iso).Length + GiB);
+        using var inputPath = MediaPathLease.Parent(iso);
+        using var outputPath = MediaPathLease.Parent(destination);
+        CheckSpace(destination, checked(new FileInfo(iso).Length + GiB));
         Report("Ler ISO", "Abrindo mídia em modo somente leitura.", 0);
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         using var disk = IsoDevice.Open(iso);
@@ -103,7 +105,7 @@ public sealed partial class MediaEngine
         {
             await CopyMediaAsync(drive, staging, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            Directory.Move(staging, destination);
+            Directory.Move(ValidateMediaPath(staging), ValidateDestination(destination));
             Report("Extração", $"Mídia copiada e liberada para edição em {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:N2} s.", 100);
         }
         catch (Exception ex) { failure = ex; throw; }
@@ -115,16 +117,31 @@ public sealed partial class MediaEngine
         }
     }, ct);
 
-    private static void ValidateMedia(string folder)
+    private static void ValidateMedia(string folder, bool allowSplit = false)
     {
-        var boot = new FileInfo(Path.Combine(folder, "sources", "boot.wim"));
-        var wim = new FileInfo(Path.Combine(folder, "sources", "install.wim"));
-        var esd = new FileInfo(Path.Combine(folder, "sources", "install.esd"));
-        if (!boot.Exists || wim.Exists == esd.Exists)
-            throw new InvalidDataException("A mídia precisa de sources\\boot.wim e de um único install.wim ou install.esd. " +
-                                           "Imagens divididas em .swm não são aceitas.");
-        if (boot.Length == 0 || (wim.Exists ? wim : esd).Length == 0)
-            throw new InvalidDataException("O arquivo de inicialização ou de instalação está vazio.");
+        var boot = new FileInfo(ValidateMediaPath(Path.Combine(folder, "sources", "boot.wim")));
+        if (!boot.Exists || boot.Length == 0)
+            throw new InvalidDataException(@"A mídia precisa de sources\boot.wim válido.");
+        var install = InstallFiles(folder);
+        if (!allowSplit && Path.GetExtension(install[0]).Equals(".swm", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("A entrada requer install.wim ou install.esd. SWM é um formato de saída.");
+    }
+
+    internal static string[] InstallFiles(string mediaDir)
+    {
+        string dir = ValidateMediaPath(Path.Combine(mediaDir, "sources"));
+        var single = new[] { "install.wim", "install.esd" }
+            .Select(name => ValidateMediaPath(Path.Combine(dir, name))).Where(File.Exists).ToArray();
+        var parts = Directory.GetFiles(dir, "install*.swm").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (single.Length + (parts.Count == 0 ? 0 : 1) != 1)
+            throw new InvalidDataException("A mídia deve conter uma única imagem de instalação em WIM, ESD ou SWM.");
+        var files = single.Length == 1 ? single :
+            Enumerable.Range(1, parts.Count).Select(i => ValidateMediaPath(Path.Combine(dir,
+                i == 1 ? "install.swm" : $"install{i}.swm"))).ToArray();
+        foreach (string file in files)
+            if ((parts.Count != 0 && !parts.Contains(file)) || new FileInfo(file).Length == 0)
+                throw new InvalidDataException($"Imagem vazia ou segmento ausente. {file}");
+        return files;
     }
 
     internal async Task CopyMediaAsync(string source, string destination, CancellationToken ct)
@@ -132,69 +149,59 @@ public sealed partial class MediaEngine
         ct.ThrowIfCancellationRequested();
         if (IsInside(source, destination) || IsInside(destination, source))
             throw new IOException("A pasta de extração e a origem não podem conter uma à outra.");
-        RejectLink(destination);
-        var files = SafeFiles(source, ct).ToArray();
+        source = ValidateMediaPath(source);
+        destination = ValidateMediaPath(destination);
+        using var sourcePath = MediaPathLease.Folder(source);
+        using var targetPath = MediaPathLease.Folder(destination);
+        var folders = new List<DirectoryInfo>();
+        var files = SafeFiles(source, ct, folders).ToArray();
         long total = files.Sum(file => file.Length);
-        CheckSpace(destination, total);
-        var invalid = Path.GetInvalidFileNameChars();
-        void CheckName(string name)
-        {
-            if (name is "" or "." or ".." || name.EndsWith('.') || name.EndsWith(' ') || name.IndexOfAny(invalid) >= 0)
-                throw new InvalidDataException($"Nome de arquivo incompatível com a extração. {name}");
-        }
+        CheckOutputSpace(destination, total, files.Length == 0 ? 0 : files.Max(file => file.Length));
+        var byFolder = files.ToLookup(file => file.DirectoryName!, StringComparer.Ordinal);
         byte[] buffer = new byte[1024 * 1024];
         long done = 0;
         int last = -1;
-        string? previousDirectory = null;
-        foreach (FileInfo file in files)
+        foreach (var folder in folders)
         {
             ct.ThrowIfCancellationRequested();
-            CheckName(file.Name);
-            string relative = Path.GetRelativePath(source, file.FullName);
-            string copy = Path.GetFullPath(Path.Combine(destination, relative));
-            if (!IsInside(destination, copy)) throw new InvalidDataException("Caminho fora do diretório de extração.");
-            string directory = Path.GetDirectoryName(copy)!;
-            if (!Paths.Equals(directory, previousDirectory))
+            string relativeDir = Path.GetRelativePath(source, folder.FullName);
+            if (relativeDir != "." && !MediaPathLease.ValidName(folder.Name))
+                throw new InvalidDataException($"Nome de pasta incompatível com a extração. {folder.Name}");
+            string directory = Path.GetFullPath(Path.Combine(destination, relativeDir));
+            if (!IsInside(destination, directory)) throw new InvalidDataException("Pasta fora do diretório de extração.");
+            using var inputPath = MediaPathLease.Folder(folder.FullName);
+            using var outputPath = MediaPathLease.Folder(directory, create: true);
+            foreach (FileInfo file in byFolder[folder.FullName])
             {
-                // Conferir cada nível antes de criar o filho. Validar apenas o
-                // último diretório permitiria atravessar uma junção intermediária.
-                string current = destination;
-                string branch = Path.GetRelativePath(destination, directory);
-                if (branch != ".")
+                ct.ThrowIfCancellationRequested();
+                if (!MediaPathLease.ValidName(file.Name))
+                    throw new InvalidDataException($"Nome de arquivo incompatível com a extração. {file.Name}");
+                string copy = Path.Combine(directory, file.Name);
+                string relative = Path.GetRelativePath(source, file.FullName);
+                await using (var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                await using (var output = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
-                    foreach (string part in branch.Split(Path.DirectorySeparatorChar))
+                    if (input.Length != file.Length)
+                        throw new InvalidDataException($"O tamanho da origem mudou antes da cópia. {relative}");
+                    int read;
+                    while ((read = await input.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false)) != 0)
                     {
-                        CheckName(part);
-                        current = Path.Combine(current, part);
-                        Directory.CreateDirectory(current);
-                        RejectLink(current);
+                        await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                        done += read;
+                        int step = (int)(1000.0 * done / Math.Max(1, total));
+                        if (step != last) Report("Extração", relative, step / 10.0);
+                        last = step;
                     }
+                    if (output.Position != file.Length)
+                        throw new InvalidDataException($"A origem mudou ou a leitura foi interrompida. {relative}");
                 }
-                previousDirectory = directory;
+                ct.ThrowIfCancellationRequested();
+                File.SetLastWriteTimeUtc(copy, file.LastWriteTimeUtc);
+                var flags = file.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
+                File.SetAttributes(copy, flags != 0 ? flags : FileAttributes.Normal);
             }
-            await using (var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read,
-                             65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
-            await using (var output = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                             65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                if (input.Length != file.Length)
-                    throw new InvalidDataException($"O tamanho da origem mudou antes da cópia. {relative}");
-                int read;
-                while ((read = await input.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false)) != 0)
-                {
-                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    done += read;
-                    int step = (int)(1000.0 * done / Math.Max(1, total));
-                    if (step != last) Report("Extração", relative, step / 10.0);
-                    last = step;
-                }
-                if (output.Position != file.Length)
-                    throw new InvalidDataException($"A origem mudou ou a leitura foi interrompida. {relative}");
-            }
-            ct.ThrowIfCancellationRequested();
-            File.SetLastWriteTimeUtc(copy, file.LastWriteTimeUtc);
-            var flags = file.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
-            File.SetAttributes(copy, flags != 0 ? flags : FileAttributes.Normal);
         }
     }
 }

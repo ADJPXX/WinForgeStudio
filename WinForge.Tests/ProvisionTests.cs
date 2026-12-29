@@ -12,6 +12,26 @@ public sealed class ProvisionTests
     private static readonly XNamespace Wcm = "http://schemas.microsoft.com/WMIConfig/2002/State";
 
     [Fact]
+    public void PreviewSeparatesNewAccountActionsFromInstallerQueueAndMasksPassword()
+    {
+        var profile = new StudioProfile
+        {
+            FirstSignInApps = ["appx-whatsapp"],
+            Setup = new() { UserName = "Laboratorio", Password = "NaoExpor123!" },
+            Apps = [new(Provision.Catalog.First().Source, "", "/S")]
+        };
+        string preview = StudioSession.AutomationPreview(profile, "x64");
+        Assert.DoesNotContain(profile.Setup.Password, preview);
+        Assert.Contains("5319275A.WhatsAppDesktop_cv1g1gvanyjgm", preview);
+        Assert.Contains("FirstLogonCommands", preview);
+        Assert.Contains("001 • ", preview);
+        profile.Setup.SetupComplete = true;
+        preview = StudioSession.AutomationPreview(profile, "x64");
+        Assert.Contains("SetupComplete.cmd", preview);
+        Assert.DoesNotContain("FirstLogonCommands", preview);
+    }
+
+    [Fact]
     public void EmptyProjectKeepsInteractiveSetup()
     {
         Assert.Empty(Provision.Xml(new(), "x64", false, false));
@@ -78,7 +98,11 @@ public sealed class ProvisionTests
     public void DiskRequiresExplicitMatchingConfirmation(string id, string confirmation)
     {
         var settings = new SetupOptions { Partition = true, DiskNumber = id, ConfirmErase = confirmation };
-        Assert.DoesNotContain("WillWipeDisk", Provision.Xml(settings, "x64", false));
+        var preview = Provision.Xml(settings, "x64", false);
+        Assert.DoesNotContain("WillWipeDisk", preview);
+        Assert.DoesNotContain("WinForge-Partition", preview);
+        Assert.DoesNotContain("ImageInstall", preview);
+        Assert.Throws<ArgumentException>(() => Provision.DiskPlan(settings));
         Assert.Throws<ArgumentException>(() => Provision.Xml(settings, "x64", false, false));
     }
 
@@ -87,13 +111,15 @@ public sealed class ProvisionTests
     {
         var settings = new SetupOptions { Partition = true, DiskNumber = "2", ConfirmErase = "APAGAR 2" };
         var document = XDocument.Parse(Provision.Xml(settings, "x64", false, false));
-        Assert.Equal("true", document.Descendants(U + "WillWipeDisk").Single().Value);
-        Assert.Equal(new[] { "2", "2" }, document.Descendants(U + "DiskID").Select(e => e.Value));
-        Assert.Equal(new[] { "EFI", "MSR", "Primary" }, document.Descendants(U + "Type").Select(e => e.Value));
-        Assert.Equal(new[] { "300", "16" }, document.Descendants(U + "Size").Select(e => e.Value));
-        Assert.Equal("3", document.Descendants(U + "InstallTo").Single().Element(U + "PartitionID")!.Value);
-        Assert.Equal("1", document.Descendants(U + "MetaData").Single().Element(U + "Value")!.Value);
-        Assert.All(document.Descendants(U + "CreatePartition"), c => Assert.Equal("add", c.Attribute(Wcm + "action")!.Value));
+        var image = Assert.Single(document.Descendants(U + "OSImage"));
+        var target = Assert.Single(image.Elements(U + "InstallTo"));
+        Assert.Equal("2", Assert.Single(document.Descendants(U + "DiskID")).Value);
+        Assert.Equal("3", Assert.Single(target.Elements(U + "PartitionID")).Value);
+        var source = Assert.Single(Assert.Single(image.Elements(U + "InstallFrom")).Elements(U + "MetaData"));
+        Assert.Equal("add", (string?)source.Attribute(Wcm + "action"));
+        Assert.Equal("/IMAGE/INDEX", (string?)source.Element(U + "Key"));
+        Assert.Equal("1", (string?)source.Element(U + "Value"));
+        Assert.Empty(image.Elements(U + "InstallToAvailablePartition"));
     }
 
     [Fact]
@@ -184,13 +210,16 @@ public sealed class ProvisionTests
         using var temp = new MediaTree();
         var first = await temp.Create("Um & Dois.msi");
         var second = await temp.Create("Instalar.ps1");
-        var settings = new SetupOptions { SetupComplete = complete, ShowProgress = !complete };
+        var settings = new SetupOptions { SetupComplete = complete, ShowProgress = !complete,
+            CleanupInstallers = complete, InstallerTimeoutMinutes = complete ? "35" : "" };
         await Provision.WriteAsync(temp.Root, settings, "x64", [first, second], [Catalog.PerformanceCommand], new Progress<string>(), default);
         Assert.True(File.Exists(Path.Combine(temp.Root, @"sources\$OEM$\$1\Setup\Apps\001.msi")));
         Assert.True(File.Exists(Path.Combine(temp.Root, @"sources\$OEM$\$1\Setup\Apps\002.ps1")));
         string scripts = Path.Combine(temp.Root, @"sources\$OEM$\$$\Setup\Scripts");
         using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(scripts, "WinForge.json")));
         var jobs = json.RootElement.GetProperty("Jobs");
+        Assert.Equal(complete, json.RootElement.GetProperty("Cleanup").GetBoolean());
+        Assert.Equal(complete ? 35 : 60, json.RootElement.GetProperty("TimeoutMinutes").GetInt32());
         Assert.Equal(4, jobs.GetArrayLength());
         Assert.Equal("power", jobs[0].GetProperty("Kind").GetString());
         Assert.Equal("power", jobs[1].GetProperty("Kind").GetString());
@@ -201,6 +230,62 @@ public sealed class ProvisionTests
         Assert.Contains("Get-FileHash", script);
         Assert.Equal(complete, File.Exists(Path.Combine(scripts, "SetupComplete.cmd")));
         Assert.Equal(!complete, File.Exists(Path.Combine(temp.Root, "autounattend.xml")));
+    }
+
+    [Fact]
+    public async Task QueueHonorsCompletedMarkerAndRejectsInvalidInputInIsolatedPowerShell()
+    {
+        using var temp = new MediaTree();
+        var script = Path.Combine(temp.Root, "WinForge.ps1");
+        // Redireciona somente as raízes do script de teste. O plano não contém ações executáveis.
+        Directory.CreateDirectory(Path.Combine(temp.Root, "Temp"));
+        await File.WriteAllTextAsync(script, Provision.QueueScript.Replace("$env:SystemRoot", "$PSScriptRoot")
+            .Replace("$env:SystemDrive", "$PSScriptRoot"), Encoding.UTF8);
+        var manifest = Path.Combine(temp.Root, "WinForge.json");
+        await File.WriteAllTextAsync(manifest, """{"TimeoutMinutes":2,"Jobs":[{"Kind":"invalido","File":"invalido"}]}""");
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(manifest)));
+        string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        string[] args = ["-NoProfile", "-NonInteractive", "-Command", "& '" + script.Replace("'", "''") + "'; exit $LASTEXITCODE"];
+        var failed = await ProcessRunner.RunAsync(shell, args, default, TimeSpan.FromSeconds(30));
+        Assert.Equal(1, failed.ExitCode);
+        string log = Path.Combine(temp.Root, "Temp", "WinForge_Setup.log");
+        Assert.True(File.Exists(log), failed.StandardError + failed.StandardOutput);
+        Assert.Contains("Fila parada na etapa 1", await File.ReadAllTextAsync(log));
+        await File.WriteAllTextAsync(Path.Combine(temp.Root, $"WinForge-{id}-1.done"), id);
+        var resume = await ProcessRunner.RunAsync(shell, args, default, TimeSpan.FromSeconds(30));
+        Assert.True(resume.ExitCode == 0, resume.StandardError);
+        Assert.Contains("Etapa 1 já concluída", await File.ReadAllTextAsync(Path.Combine(temp.Root, "WinForge.log")));
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(temp.Root, "Temp"), "*.log").Length);
+        // Exercita a espera real por um processo inerte. Nenhum instalador é executado.
+        string isolated = await File.ReadAllTextAsync(script);
+        Assert.Contains("$index = 0", isolated);
+        await File.WriteAllTextAsync(script, isolated.Replace("$index = 0",
+            """
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Installer (Join-Path $PSHOME 'powershell.exe') '-NoProfile -NonInteractive -Command "exit 3010"'
+            exit 0
+            """), Encoding.UTF8);
+        var worker = await ProcessRunner.RunAsync(shell, args, default, TimeSpan.FromSeconds(30));
+        Assert.True(worker.ExitCode == 0, worker.StandardError);
+        Assert.Contains("Reinicialização pendente", await File.ReadAllTextAsync(Path.Combine(temp.Root, "WinForge.log")));
+    }
+
+    [Fact]
+    public void WingetRejectsIncompleteDownloadsAndUndeclaredDependencies()
+    {
+        using var temp = new MediaTree();
+        var payload = Directory.CreateDirectory(Path.Combine(temp.Root, "download")).FullName;
+        string file = Path.Combine(payload, "setup.exe");
+        File.WriteAllBytes(file, []);
+        Assert.Null(Provision.CheckWingetOutput(payload, false, default));
+        Assert.Throws<InvalidDataException>(() => Provision.CheckWingetOutput(payload, true, default));
+        File.WriteAllText(file, "amostra");
+        Assert.Equal(file, Provision.CheckWingetOutput(payload, true, default));
+        File.WriteAllText(Path.Combine(payload, "dependencia.msi"), "amostra");
+        Assert.Throws<InvalidDataException>(() => Provision.CheckWingetOutput(payload, true, default));
+        Assert.Throws<ArgumentException>(() => Provision.Validate(new() { InstallerTimeoutMinutes = "361" }, [], []));
+        Assert.Throws<ArgumentException>(() => Provision.Validate(new() { SetupComplete = true },
+            [Provision.Catalog.First() with { Arguments = "/passive" }], []));
     }
 
     [Fact]

@@ -6,16 +6,52 @@ namespace WinForge.UI;
 
 public sealed partial class StudioViewModel
 {
-    private const int Promotions = 6;
+    private const int Promotions = 6, FirstAccess = 13;
     private readonly Choice[] appSettings;
     private readonly Choice[] firstSignIn;
     private readonly Dictionary<string, Choice> firstSignInById;
     private Choice[] observedExclusions = [];
-    private IEnumerable<Choice> SignInChoices => firstSignIn.Concat(observedExclusions);
+    private IEnumerable<Choice> SignInChoices => firstSignIn.Concat(observedExclusions).Concat(pendingFamilies);
     private static readonly string[] Suggestions = ["appx-whatsapp", "appx-adobe-express", "appx-linkedin", "appx-spotify"];
     public bool ShowPromotions => KindIndex == Promotions;
-    public bool ShowAppSelection => KindIndex == 7;
+    public bool ShowAppSelection => KindIndex is 7 or FirstAccess;
     public string PromotionsButton => ShowPromotions ? "Voltar aos apps" : "Iniciar e promoções";
+
+    private Choice OneDriveFolders { get; }
+    private Choice OneDriveSync => firstSignInById["appx-onedrive-sync"];
+    public bool HasOneDriveNotice => oneDrive.Selected && (!OneDriveFolders.Selected || !OneDriveSync.Selected);
+    public string OneDriveNotice
+    {
+        get
+        {
+            if (!HasOneDriveNotice) return "";
+            const string package = "remover Microsoft.OneDriveSync se encontrado";
+            const string folders = "bloquear o redirecionamento de pastas para o OneDrive";
+            string missing = OneDriveFolders.Selected ? package : OneDriveSync.Selected ? folders : package + " e " + folders;
+            return $"Remoção parcial do OneDrive. Falta {missing}.";
+        }
+    }
+
+    public Help OneDrivePlan => oneDrive.Help with
+    {
+        Title = "Remoção completa do OneDrive",
+        Description = "Seleciona três ações independentes. Retira os instaladores, verifica Microsoft.OneDriveSync no DISM e no primeiro acesso, restringe a sincronização e impede o novo redirecionamento das pastas conhecidas.",
+        Risks = oneDrive.Help.Risks + "\n\n" + OneDriveFolders.Help.Risks,
+        Technical = string.Join("\n\n", oneDrive.Help.Technical, OneDriveFolders.Help.Technical, OneDriveSync.Help.Technical)
+    };
+
+    [RelayCommand(CanExecute = nameof(Idle))]
+    private void SelectOneDrive()
+    {
+        if (!Idle) return;
+        Inspector = OneDrivePlan;
+        if (!dialogs.Confirm(Inspector.Description + "\n\n" + Inspector.Risks +
+            "\n\nAdicionar as três ações? Você pode revisar e desmarcar cada uma em Construir.")) return;
+        batch = true;
+        try { oneDrive.Selected = OneDriveFolders.Selected = OneDriveSync.Selected = true; }
+        finally { batch = false; }
+        Refresh();
+    }
 
     private Choice NewExclusion(PackageDefinition app)
     {
@@ -27,9 +63,9 @@ public sealed partial class StudioViewModel
             Description = app.Description + "\n\nSe o DISM encontrar este pacote, o WinForge retira seu provisionamento. " +
                 "Na primeira entrada de cada nova conta, o Windows PowerShell verifica uma vez se o app está registrado e tenta removê-lo para essa conta.",
             Risks = app.Risks + "\n\nNão impede reinstalações futuras, aplicativos web ou downloads posteriores. A política de scripts pode impedir a execução. Para alterar apenas os atalhos, use a opção de fixados.",
-            Technical = $"DISM /Remove-ProvisionedAppxPackage se a identidade corresponder exatamente a {app.Name}.\n\n" +
+            Technical = $"DISM /Remove-ProvisionedAppxPackage somente para a família {AppExclusions.CatalogFamily(app)}.\n\n" +
                 AppExclusions.RunOnce.Describe() + "\n\nGet-AppxPackage -PackageTypeFilter Main\n" +
-                $"Nome exato • {app.Name}\nRemove-AppxPackage -Package $app.PackageFullName\n" +
+                $"PackageFamilyName • {AppExclusions.CatalogFamily(app)}\nRemove-AppxPackage -Package $app.PackageFullName\n" +
                 "Preserva frameworks, recursos e itens não removíveis.\nLog • %LOCALAPPDATA%\\WinForge-Apps.log"
         };
         return new Choice(app, help, "FirstSignIn", ConditionalHint, Changed);
@@ -39,7 +75,8 @@ public sealed partial class StudioViewModel
 
     private void UpdateExclusionHints()
     {
-        var detected = Components.Where(c => c.Group == "Appx").Select(c => c.Help.Id).ToHashSet();
+        var detected = Components.Where(c => c.Group == "Appx" && c.SignInOption != null)
+            .Select(c => c.Help.Id).ToHashSet();
         foreach (var row in firstSignIn)
         {
             string id = ((PackageDefinition)row.Item).Id;
@@ -48,16 +85,19 @@ public sealed partial class StudioViewModel
         }
     }
 
-    private Choice ObservedExclusion(string family)
+    private Choice ObservedExclusion(string family) => ObservedExclusion(family, false);
+
+    private Choice ObservedExclusion(string family, bool pending)
     {
         string name = family.Split('_')[0];
         var help = new Help("Remover " + name, "Primeiro acesso • família da edição",
+            pending ? "Família solicitada pelo perfil, ainda sem confirmação pela imagem. A geração exige confirmação do publicador e do nome." :
             "A edição contém uma aplicação sem ficha específica no catálogo. O nome e o identificador do publicador são conferidos novamente durante a construção.",
             "Se o DISM confirmar o provisionamento, ele será retirado. No primeiro acesso, o Windows PowerShell procura esta família exata e tenta removê-la apenas da nova conta.",
             "A função e as dependências desse aplicativo não foram revisadas. Verifique o fornecedor. Uma pasta com manifesto não é apagada manualmente e downloads posteriores continuam possíveis.",
             Risk.Advanced, "PackageFamilyName • " + family + "\nDISM /Remove-ProvisionedAppxPackage apenas com PackageName confirmado\n" +
                 AppExclusions.RunOnce.Describe() + "\nGet-AppxPackage -PackageTypeFilter Main\nRemove-AppxPackage -Package $app.PackageFullName");
-        return new Choice(family, help, "FirstSignInFamily", "Imagem e primeiro acesso  •  " + family, Changed);
+        return new Choice(family, help, "FirstSignInFamily", (pending ? "Do JSON • a conferir  •  " : "Imagem e primeiro acesso  •  ") + family, Changed);
     }
 
     [RelayCommand]
@@ -82,7 +122,8 @@ public sealed partial class StudioViewModel
             int advanced = rows.Count(c => c.Help.Risk == Risk.Advanced);
             string list = string.Join("\n• ", rows.Take(8).Select(c => c.Label));
             if (rows.Length > 8) list += $"\nE mais {rows.Length - 8} item(ns) da lista filtrada.";
-            if (!dialogs.Confirm($"Marcar a remoção de {rows.Length} aplicativo(s) da lista filtrada? " +
+            string scope = KindIndex == FirstAccess ? "O WinForge verificará a família na imagem e no primeiro acesso de cada nova conta.\n\n" : "";
+            if (!dialogs.Confirm(scope + $"Marcar a remoção de {rows.Length} aplicativo(s) da lista filtrada? " +
                 $"{advanced} opção(ões) de risco avançado.\n\n• {list}\n\n" +
                 "Apps e recursos dependentes podem parar de funcionar. Confira todas as escolhas em Construir antes de gerar a imagem.")) return;
         }
@@ -96,14 +137,15 @@ public sealed partial class StudioViewModel
     private void SelectPromotions()
     {
         if (!Idle) return;
-        bool includeLayout = ImageBuild is null or >= 26100;
+        bool includeLayout = Compatible(Catalog.FindTweak("ui-minimal-start-pins").Help);
         var rows = firstSignIn.Where(c => Suggestions.Contains(((PackageDefinition)c.Item).Id))
             .Concat(appSettings.Where(c => c.Help.Id == "priv-reduce-promoted-apps" ||
                 includeLayout && c.Help.Id == "ui-minimal-start-pins")).ToArray();
         if (!dialogs.Confirm("Adicionar estas escolhas ao plano?\n\n• " +
             string.Join("\n• ", rows.Select(c => c.Help.Title)) +
             "\n\nA remoção verifica o provisionamento e usa o PowerShell uma vez por nova conta. " +
-            (includeLayout ? "O layout substitui todos os fixados iniciais nas edições compatíveis. " : "") +
+            (includeLayout ? "O layout substitui todos os fixados iniciais nas edições compatíveis. " :
+                "Layout fora da seleção automática porque não foi confirmado para esta edição e revisão. ") +
             "Você pode desmarcar qualquer item antes de gerar a imagem.")) return;
 
         batch = true;
@@ -115,6 +157,10 @@ public sealed partial class StudioViewModel
         Inspector = Guide.Promotions;
         Refresh();
     }
+
+    private Choice? VerifiedLink(string id, string identity) =>
+        firstSignInById.GetValueOrDefault(id) is { Item: PackageDefinition app } choice &&
+        AppExclusions.MatchesPackage(app, identity) ? choice : null;
 
     private Choice ManifestRow(string identity, bool system)
     {
@@ -136,7 +182,7 @@ public sealed partial class StudioViewModel
             system ? "SystemApps  •  Protegido" : "Apenas arquivos  •  Somente leitura", Changed)
         {
             Available = false,
-            SignInOption = system ? null : firstSignInById.GetValueOrDefault(help.Id)
+            SignInOption = system ? null : VerifiedLink(help.Id, identity)
         };
     }
 

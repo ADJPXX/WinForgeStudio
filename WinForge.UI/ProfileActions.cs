@@ -8,18 +8,20 @@ public sealed partial class StudioViewModel
 {
     private StudioProfile Snapshot() => new()
     {
-        Image = ProfileImage.Capture(Primary?.Data, Editions.Where(e => e.Keep).Select(e => e.Data), Boot?.Data),
+        Image = waitingForMedia ?? ProfileImage.Capture(Primary?.Data, Editions.Where(e => e.Keep).Select(e => e.Data), Boot?.Data),
         Setup = setup,
+        StartPins = appSettings.SingleOrDefault(row => row.HasPins && row.Selected)?.CustomPins(),
         Tweaks = Tweaks.Concat(Services).Where(c => c.Selected).ToDictionary(
             c => ((TweakDefinition)c.Item).Id, c => c.IsService ? c.Mode + 2 : 0),
         Components = Components.Where(c => c.Selected && c.Available).Select(c => (Component)c.Item)
             .Select(p => new ComponentChange(p.Kind, p.Name, !p.Active)).Concat(SelectedProfileApps()).ToList(),
         FirstSignInApps = firstSignIn.Where(c => c.Selected).Select(c => ((PackageDefinition)c.Item).Id).ToList(),
-        FirstSignInFamilies = observedExclusions.Where(c => c.Selected).Select(c => (string)c.Item).ToList(),
+        FirstSignInFamilies = observedExclusions.Concat(pendingFamilies).Where(c => c.Selected).Select(c => (string)c.Item).ToList(),
         Apps = Queue.Select(q => new AppReference(q.App.Source, q.App.Sha256, q.Arguments)).ToList(),
         Drivers = Integrations.Where(i => i.Driver).Select(i => new DriverFolder(i.Path, i.ToBoot, i.ToInstall)).ToList(),
         Updates = Integrations.Where(i => !i.Driver).Select(i => i.Path).ToList(),
-        FeatureSource = FeatureSource, Esd = Compression.Selected, NoPrompt = Prompt.Selected
+        FeatureSource = FeatureSource, Esd = Compression.Selected, SplitWim = Split.Selected, NoPrompt = Prompt.Selected,
+        Iso = new((IsoWriter)WriterIndex, VolumeLabel.Trim())
     };
 
     [RelayCommand(CanExecute = nameof(Idle))]
@@ -52,16 +54,11 @@ public sealed partial class StudioViewModel
             if (profile.MigratedDiagnostics && !dialogs.Confirm(
                 "O perfil antigo usava o nível 1 de diagnóstico. O ajuste atual solicita o nível 0 nas edições que o aceitam. Deseja importar com esse ajuste?"))
                 profile.Tweaks.Remove(Catalog.CanonicalId("diagnostics"));
-            var queue = await Task.Run(() => profile.MatchAppsAsync(ct), ct);
+            var queue = await Task.Run(() => profile.PreviewApps(ct), ct);
             ct.ThrowIfCancellationRequested();
             bool needsInventory = profile.Components.Count != 0 || profile.FirstSignInFamilies.Count != 0;
-            if (Primary == null && (profile.Image != null || needsInventory))
-            {
-                if (dialogs.Open(ImageFilter).FirstOrDefault() is not string image) return;
-                await OpenImageAsync(image, ct);
-            }
-
-            var match = profile.Image?.Match(Editions.Select(e => e.Data), Boots.Select(e => e.Data));
+            // Abrir JSON nunca escolhe, extrai ou monta uma mídia. A origem será escolhida explicitamente.
+            var match = Primary == null ? null : profile.Image?.Match(Editions.Select(e => e.Data), Boots.Select(e => e.Data));
             var target = match?.Primary is { } edition ? Editions.Single(e => e.Data == edition) : Primary;
             var warnings = new List<string>(match?.Warnings ?? []);
             if (match is { Primary: null } && target != null)
@@ -71,34 +68,16 @@ public sealed partial class StudioViewModel
 
             // A prévia da edição de destino é independente da seleção atual até a confirmação.
             var scan = target == Primary ? inventory : null;
+            if (target != null && scans.TryGetValue(target, out var cached)) scan ??= cached;
             bool advanced = profile.Components.Any(c => c.Kind != "Appx");
-            bool defer = scan == null && target != null && !scans.ContainsKey(target) &&
-                profile.CanDeferAppxInspection(match);
-            // Um aviso sobre um programa Win32 não justifica remontar a imagem se todos os
-            // aplicativos solicitados já têm confirmação exata do DISM.
-            bool Incomplete(ImageAppInventory apps)
-            {
-                if (apps.Warning == null) return false;
-                if (profile.FirstSignInFamilies.Count > 0 && profile.FirstSignInFamilies
-                    .Except(AppExclusions.ObservedFamilies(apps), StringComparer.OrdinalIgnoreCase).Any()) return true;
-                return profile.Components.Where(c => c.Kind == "Appx").Select(c => c.Name)
-                    .Except(apps.Apps.Select(a => a.Name), StringComparer.Ordinal).Any();
-            }
-            bool partialApps = scan != null && Incomplete(scan.Apps);
-            if (needsInventory && !defer && target != null && (scan == null || (advanced && scan.Other == null) || partialApps))
-            {
-                Log.Report(new("Conferir perfil", "Consultando a edição para conferir os componentes do JSON."));
-                var previous = scan;
-                scan = await ScanAsync(target, advanced || (!HasIso && previous?.Other != null), ct, force: partialApps);
-                // Um perfil só de apps não deve descartar os recursos já consultados da mesma cópia privada.
-                if (scan.Other == null && previous?.Other != null && HasIso)
-                    scan = scan with { Other = previous.Other };
-                if (Incomplete(scan.Apps))
-                    warnings.Add("Leitura parcial dos aplicativos. Confira o log antes de aceitar o perfil.");
-            }
+            bool defer = needsInventory && (scan == null || (advanced && scan.Other == null) ||
+                (scan.Apps.Warning != null &&
+                 (profile.FirstSignInFamilies.Except(AppExclusions.ObservedFamilies(scan.Apps), StringComparer.OrdinalIgnoreCase).Any() ||
+                  profile.Components.Where(c => c.Kind == "Appx").Select(c => c.Name)
+                     .Except(scan.Apps.Apps.Select(c => c.Name), StringComparer.Ordinal).Any())));
             var availableFamilies = scan == null || profile.FirstSignInFamilies.Count == 0
                 ? [] : AppExclusions.ObservedFamilies(scan.Apps);
-            foreach (var missing in profile.FirstSignInFamilies.Except(availableFamilies, StringComparer.OrdinalIgnoreCase))
+            foreach (var missing in profile.FirstSignInFamilies.Except(defer ? profile.FirstSignInFamilies.ToArray() : availableFamilies, StringComparer.OrdinalIgnoreCase))
                 warnings.Add("Família de aplicativo não localizada e ignorada no primeiro acesso. " + missing);
             var plan = defer ? new ComponentMatch([], []) :
                 profile.MatchComponents(scan?.Components ?? [], target == Primary && Unlock.Selected);
@@ -139,19 +118,21 @@ public sealed partial class StudioViewModel
                     foreach (var row in Editions) row.Keep = row == target || match.Retained.Contains(row.Data);
                     if (match.Boot != null) Boot = Boots.Single(b => b.Data == match.Boot);
                 }
-                SetProfileApps(defer ? profile.Components : []);
                 if (scan != null && scan != inventory) SetInventory(scan);
+                waitingForMedia = target == null ? profile.Image : null;
+                SetProfileApps(defer ? profile.Components : [], defer ? profile.FirstSignInFamilies : []);
                 var selected = plan.Selected.ToHashSet();
                 foreach (var row in Tweaks.Concat(Services))
                 {
                     row.Selected = profile.Tweaks.TryGetValue(row.Help.Id, out int mode);
+                    if (row.HasPins) row.RestorePins(profile.StartPins);
                     row.Mode = mode > 0 ? mode - 2 : 2;
                 }
                 foreach (var row in Components) row.Selected = row.Available && selected.Contains((Component)row.Item);
                 var excluded = profile.FirstSignInApps.ToHashSet(StringComparer.Ordinal);
                 foreach (var row in firstSignIn) row.Selected = excluded.Contains(((PackageDefinition)row.Item).Id);
                 var families = profile.FirstSignInFamilies.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var row in observedExclusions) row.Selected = families.Contains((string)row.Item);
+                foreach (var row in observedExclusions) row.Selected = !defer && families.Contains((string)row.Item);
                 SetOptions(profile.Setup);
                 programRows.ReplaceAll(queue.Apps.Select(CreateQueueRow).ToArray());
                 integrationRows.ReplaceAll([
@@ -159,7 +140,10 @@ public sealed partial class StudioViewModel
                     .. updates.Select(u => new Integration(u, false, false, true, Refresh))
                 ]);
                 Compression.Selected = profile.Esd;
+                Split.Selected = profile.SplitWim;
                 Prompt.Selected = profile.NoPrompt;
+                WriterIndex = (int)profile.Iso.Writer;
+                VolumeLabel = profile.Iso.Label;
                 FeatureSource = payload;
                 Query = "";
                 ResetAppFilters();
@@ -168,7 +152,7 @@ public sealed partial class StudioViewModel
             }
             finally { batch = false; review = null; }
             if (defer) Log.Report(new("Importação rápida",
-                $"{profile.Components.Count} remoções Appx do perfil, sem montar a imagem. Conferência obrigatória na geração."));
+                $"{profile.Components.Count} componentes do perfil, sem montar a imagem. Conferência obrigatória na geração."));
             Log.Report(new("Perfil restaurado", $"{path} • {Review.Count} alterações para revisar.", 100));
         });
     }

@@ -100,6 +100,9 @@ internal sealed class OfflineRegistrySession : IAsyncDisposable, IDisposable
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
     }
 
+    // Ponte apenas para consumidores IDisposable. CloseOnce cria uma única tarefa no pool,
+    // inclusive se DisposeAsync ganhou a corrida. Nenhum trecho da descarga volta ao
+    // SynchronizationContext do chamador. No fluxo da aplicação, preferir await DisposeAsync().
     public void Dispose() => CloseOnce().GetAwaiter().GetResult();
     public ValueTask DisposeAsync() => new(CloseOnce());
 

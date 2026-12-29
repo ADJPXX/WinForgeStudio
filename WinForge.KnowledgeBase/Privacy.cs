@@ -97,7 +97,7 @@ public static partial class Catalog
         yield return Tweak("minimal-pins", area, "Iniciar só com Configurações e Explorador",
             "Substitui a lista inicial de atalhos fixados no Windows 11 por Configurações e Explorador de Arquivos. A política é aplicada uma vez e permite personalizar a lista depois.",
             "Evita atalhos promocionais como WhatsApp, Adobe Express e LinkedIn, inclusive quando o aplicativo ainda não foi baixado.",
-            "Substitui todos os fixados iniciais e mantém os aplicativos instalados. Requer Windows 11 Pro, Enterprise ou Education 24H2 com KB5062660 ou posterior. A edição Home, versões antigas e políticas corporativas podem ignorar a lista.",
+            "Substitui os fixados iniciais e mantém os aplicativos instalados. A diretiva de grupo e a aplicação única requerem Windows 11 24H2 com KB5062660 (26100.4770) ou posterior em edição compatível. Políticas corporativas podem substituir a lista.",
             Moderate, Policy("Explorer", "ConfigureStartPins", 1),
             new Edit(Hive.Software, WinPolicy + "Explorer", "ConfigureStartPinsJSON", StartLayoutPath, RegistryType.ExpandString));
 
@@ -134,7 +134,7 @@ public static partial class Catalog
         yield return Tweak("recall", area, "Impedir capturas do Recall",
             "Impede que a Busca Rápida (Recall) salve capturas periódicas da tela para pesquisar o que foi visto anteriormente.",
             "Impede a formação desse histórico visual local e o uso de disco correspondente em PCs compatíveis.",
-            "O Recall perde seu histórico e a política pode apagar capturas anteriores. Requer um Copilot+ PC e Windows 11 24H2 com KB5055627 ou posterior, incluindo 25H2. Liberar a política não dispensa o consentimento do usuário.",
+            "Quando aplicada, a política exclui as capturas existentes. O Recall depende de um Copilot+ PC. A política requer Windows 11 24H2 com KB5055627 (26100.3915) ou posterior em edição compatível. Liberá-la mantém a exigência de consentimento do usuário.",
             Moderate, Policy("WindowsAI", "DisableAIDataAnalysis", 1));
 
         yield return Tweak("copilot-button", area, "Ocultar o botão legado do Copilot",
@@ -192,8 +192,14 @@ public static partial class Catalog
             "Vale para Windows 10 22H2 e Windows 11 23H2 ou posterior nas edições aceitas. Fora dessas condições não há garantia de efeito. Aplicativos web, Widgets e modo IE podem parar. Preserve o WebView2, usado por outros programas. A política inversa não reinstala o Edge.",
             Risk.Advanced, Machine(@"Policies\Microsoft\EdgeUpdate", "Uninstall{56eb18f8-b008-4cbd-b6d2-8c97fe7e9062}", 1));
 
+        yield return Tweak("onedrive-kfm", area, "Bloquear a transferência de pastas para o OneDrive",
+            "A política de pastas conhecidas impede que novas configurações do cliente OneDrive transfiram a Área de Trabalho, Documentos e Imagens para a nuvem.",
+            "Mantém essas pastas locais em novas contas e reduz solicitações de configurar o backup pelo OneDrive. Não move arquivos já sincronizados.",
+            "O usuário perde a opção de proteger essas pastas pelo OneDrive. Providencie outro backup e verifique políticas de redirecionamento da organização.",
+            Risk.Moderate, new Edit(Hive.Software, @"Policies\Microsoft\OneDrive", "KFMBlockOptIn", 1));
+
         yield return Tweak("onedrive", area, "Remover o instalador do OneDrive e bloquear a sincronização",
-            "Remove as cópias do instalador nas pastas de sistema, esvazia o comando OneDriveSetup no perfil padrão e aplica a política que restringe o uso do OneDrive.",
+            "Remove as cópias do instalador nas pastas de sistema, esvazia o comando OneDriveSetup no perfil padrão e restringe a sincronização. Para incluir Microsoft.OneDriveSync e o bloqueio de pastas, use Remoção completa do OneDrive em Apps da ISO.",
             "Evita a instalação inicial pelos caminhos conhecidos e a sincronização automática de arquivos em novos perfis.",
             "A cópia de segurança de pastas e arquivos disponíveis só na nuvem pode ficar inacessível. Confirme cópias locais antes da migração. Atualizações ou outras ferramentas podem repor o instalador.",
             Risk.Advanced, User(CurrentVersion + "Run", "OneDriveSetup", ""), Policy("OneDrive", "DisableFileSyncNGSC", 1));

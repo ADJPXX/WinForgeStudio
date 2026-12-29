@@ -82,23 +82,26 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
             throw new IOException("Há uma montagem sem identificação segura nesta sessão. A pasta foi preservada.");
     }
 
-    internal async Task RecoverOneAsync(string workspace, MountRecord record, CancellationToken ct, bool allowGlobalCleanup = true)
+    internal async Task RecoverOneAsync(string workspace, MountRecord record, CancellationToken ct,
+        bool allowGlobalCleanup = false, string? journal = null)
     {
         ct.ThrowIfCancellationRequested();
-        WimMountManager.Validate(workspace, record);
-        WimMountManager.EnsureUnloaded(workspace);
+        journal ??= Path.Combine(workspace, WimMountManager.JournalName);
+        WimMountManager.RequireCurrent(workspace, journal, record);
         var inventory = await InventoryAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 
-        // Depois da primeira ação, o cancelamento da interface não deve interromper a liberação.
+        // Após iniciar a liberação local, concluí-la para este alvo. Uma ação
+        // global é uma decisão independente, exclusiva da recuperação manual.
         // Cada tentativa é seguida de um novo inventário, inclusive se o DISM devolver erro.
         var failures = new List<Exception>();
         int discards = 0, globalAttempts = 0;
-        bool remounted = false;
+        bool remounted = false, started = false;
         while (Owned(inventory, record) is { } owned)
         {
             log($"Recuperação de {record.Mount} • {owned.Status}");
             string[] args;
+            bool global = false;
             if (Is(owned, "Needs Remount") && !remounted)
             {
                 remounted = true;
@@ -116,9 +119,18 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
             {
                 // São comandos globais. Não repeti-los após o desaparecimento do alvo
                 // nem se outra montagem tiver surgido. /Cleanup-Wim é a alternativa legada.
+                ct.ThrowIfCancellationRequested();
                 if (inventory.Length != 1)
                     throw new IOException("O DISM registra outras montagens. Limpeza global bloqueada por segurança.",
                         failures.LastOrDefault());
+                inventory = await InventoryAsync(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var current = Owned(inventory, record);
+                if (current == null) break;
+                if (inventory.Length != 1 || !Is(current, "Invalid"))
+                    throw new IOException("O inventário de montagens mudou. Limpeza global bloqueada por segurança.",
+                        failures.LastOrDefault());
+                global = true;
                 args = [globalAttempts++ == 0 ? "/Cleanup-Mountpoints" : "/Cleanup-Wim"];
             }
             else
@@ -130,8 +142,9 @@ internal sealed class OrphanCleanupService(MountCommand run, Action<string> log)
                 throw new AggregateException(message, failures);
             }
 
-            WimMountManager.Validate(workspace, record);
-            WimMountManager.EnsureUnloaded(workspace);
+            WimMountManager.RequireCurrent(workspace, journal, record);
+            if (!started || global) ct.ThrowIfCancellationRequested();
+            started = true;
             try
             {
                 await run("Recuperar montagem", CancellationToken.None, args).ConfigureAwait(false);

@@ -130,6 +130,55 @@ public sealed class WimMountManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task CancellationBeforeSavingAllowsOnlyTargetedDiscard()
+    {
+        using var stop = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MountAsync((_, _) =>
+        {
+            stop.Cancel();
+            return Task.CompletedTask;
+        }, stop.Token));
+        Assert.DoesNotContain(calls, c => c.Args.Contains("/Commit"));
+        Assert.False(Assert.Single(calls, c => c.Args.Contains("/Discard")).Token.CanBeCanceled);
+        Assert.False(File.Exists(Journal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LateCancellationWaitsForOneProtectedUnmountAndItsActualResult(bool commit)
+    {
+        using var stop = new CancellationTokenSource();
+        before = args => { if (args[0] == "/Unmount-Image") stop.Cancel(); };
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MountAsync(ct: stop.Token, commit: commit));
+        Assert.Equal(stop.Token, error.CancellationToken);
+        var unmount = Assert.Single(calls, c => c.Args[0] == "/Unmount-Image");
+        Assert.Contains(commit ? "/Commit" : "/Discard", unmount.Args);
+        Assert.False(unmount.Token.CanBeCanceled);
+        Assert.Equal("/Get-MountedImageInfo", calls[^1].Args[0]);
+        Assert.False(calls[^1].Token.CanBeCanceled);
+        Assert.Contains(messages, m => m.Contains(commit ? "Alterações salvas" : "Descarte da montagem confirmado"));
+        Assert.Empty(inventory);
+        Assert.False(File.Exists(Journal));
+    }
+
+    [Fact]
+    public async Task ErrorRecoveryNeverEscalatesToGlobalCleanup()
+    {
+        var failure = new IOException("erro original");
+        before = args => { if (args.Contains("/Discard")) throw new IOException("em uso"); };
+        var error = await Assert.ThrowsAsync<AggregateException>(() => MountAsync((_, _) =>
+        {
+            inventory[0] = Entry("Invalid");
+            throw failure;
+        }));
+        Assert.Same(failure, error.InnerExceptions[0]);
+        Assert.Equal(new[] { "/Mount-Image", "/Unmount-Image" }, Changes);
+        Assert.True(File.Exists(Journal));
+    }
+
+    [Fact]
     public async Task FailedCommitAttemptsOnlyDiscardAndPropagatesThePrimaryError()
     {
         var error = new IOException("gravação interrompida");
@@ -150,6 +199,57 @@ public sealed class WimMountManagerTests : IDisposable
         };
         await Assert.ThrowsAsync<AggregateException>(() => manager.RecoverAsync(workspace, default, allowGlobalCleanup: false));
         Assert.Equal(new[] { "/Unmount-Image" }, Changes);
+        Assert.True(File.Exists(Journal));
+        Assert.True(Directory.Exists(record.Mount));
+    }
+
+    [Fact]
+    public async Task RetainedWorkerExitsUnderTheWorkspaceLockBeforeJournalRemoval()
+    {
+        using var probe = new MountProcessTests.Probe();
+        await using var lifetime = new MountProcessLifetime();
+        async Task<string> RunWithWorker(string stage, CancellationToken ct, params string[] args)
+        {
+            if (args[0] == "/Mount-Image") await probe.RunAsync(lifetime, "exit 0", ct);
+            if (args[0] == "/Unmount-Image") Assert.False(probe.Worker.HasExited);
+            return await RunAsync(stage, ct, args);
+        }
+        async ValueTask ReleaseAsync()
+        {
+            Assert.Empty(inventory);
+            Assert.True(File.Exists(Journal));
+            Assert.Throws<IOException>(() => { using var lease = WimMountManager.Acquire(workspace); });
+            await lifetime.DisposeAsync();
+            Assert.True(probe.Worker.HasExited);
+            Assert.True(File.Exists(Journal));
+        }
+        var supervised = new WimMountManager(RunWithWorker, messages.Add, ReleaseAsync);
+        await supervised.MountAsync(record, true, (_, _) => Task.CompletedTask, default);
+        Assert.True(probe.Worker.HasExited);
+        Assert.False(File.Exists(Journal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnconfirmedRetainedWorkerKeepsTheJournalAndPrimaryCause(bool failedWork)
+    {
+        var primary = new IOException("falha no trabalho");
+        var release = new ProcessCleanupException("encerramento incerto", new TimeoutException());
+        var supervised = new WimMountManager(RunAsync, messages.Add, () => ValueTask.FromException(release));
+        if (failedWork)
+        {
+            var error = await Assert.ThrowsAsync<AggregateException>(() =>
+                supervised.MountAsync(record, true, (_, _) => throw primary, default));
+            Assert.Equal(new Exception[] { primary, release }, error.InnerExceptions);
+        }
+        else
+        {
+            Save("Needs Remount");
+            Assert.Same(release, await Assert.ThrowsAsync<ProcessCleanupException>(() =>
+                supervised.RecoverAsync(workspace, default)));
+        }
+        Assert.Empty(inventory);
         Assert.True(File.Exists(Journal));
         Assert.True(Directory.Exists(record.Mount));
     }
@@ -501,11 +601,18 @@ public sealed class WimMountManagerTests : IDisposable
             Assert.Equal("simulação", File.ReadAllText(record.Image));
             Assert.Equal("preservar", File.ReadAllText(file));
             Assert.Contains(messages, message => message.Contains(isolated));
+            using var marker = new ResidueEntry(ResidueOrigin.Marker(isolated));
+            var origin = ResidueOrigin.Read(isolated, marker);
+            Assert.Equal(Path.GetFileName(workspace), origin.Session);
+            Assert.Equal(Path.GetFileName(record.Mount), origin.Mount);
+            using var destination = new ResidueEntry(isolated);
+            Assert.Equal(destination.Identity, origin.Identity);
         }
         finally
         {
             File.Delete(file);
             Directory.Delete(isolated, recursive: false);
+            File.Delete(ResidueOrigin.Marker(isolated));
         }
     }
 
@@ -553,6 +660,26 @@ public sealed class WimMountManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ReplacedJournalCannotAuthorizeDiscardOrRemovalOfAnEmptyDirectory()
+    {
+        Save();
+        var changed = record with { Index = record.Index + 1 };
+        before = args =>
+        {
+            if (args[0] == "/Get-MountedImageInfo") File.WriteAllText(Journal, JsonSerializer.Serialize(changed));
+        };
+        await Assert.ThrowsAsync<InvalidDataException>(() => manager.RecoverAsync(workspace, default));
+        Assert.Empty(Changes);
+        Assert.True(Directory.Exists(record.Mount));
+
+        inventory.Clear();
+        File.WriteAllText(Journal, JsonSerializer.Serialize(record));
+        await Assert.ThrowsAsync<InvalidDataException>(() => manager.RecoverAsync(workspace, default));
+        Assert.True(Directory.Exists(record.Mount));
+        Assert.Equal(changed, JsonSerializer.Deserialize<MountRecord>(File.ReadAllText(Journal)));
+    }
+
+    [Fact]
     public async Task UnregisteredStaleRecordIsRemovedOnlyAfterInventory()
     {
         Save();
@@ -577,7 +704,7 @@ public sealed class WimMountManagerTests : IDisposable
             inventory.Add(Other);
             throw new IOException("ainda inválida");
         };
-        await Assert.ThrowsAsync<IOException>(() => manager.RecoverAsync(workspace, default));
+        await Assert.ThrowsAsync<IOException>(() => manager.RecoverAsync(workspace, default, allowGlobalCleanup: true));
         Assert.Contains(Other, inventory);
         Assert.DoesNotContain("/Cleanup-Wim", Changes);
         Assert.Equal(late, Changes.Contains("/Cleanup-Mountpoints"));
@@ -595,11 +722,44 @@ public sealed class WimMountManagerTests : IDisposable
             if (args[0] == "/Unmount-Image" || legacy && args[0] == "/Cleanup-Mountpoints")
                 throw new IOException("não liberada");
         };
-        await manager.RecoverAsync(workspace, default);
+        await manager.RecoverAsync(workspace, default, allowGlobalCleanup: true);
         Assert.Equal(legacy ? new[] { "/Unmount-Image", "/Cleanup-Mountpoints", "/Cleanup-Wim" }
                             : new[] { "/Unmount-Image", "/Cleanup-Mountpoints" }, Changes);
         Assert.False(File.Exists(Journal));
         Assert.Empty(inventory);
+    }
+
+    [Fact]
+    public async Task ManualCleanupRechecksInventoryImmediatelyBeforeAnyGlobalAction()
+    {
+        Save("Invalid");
+        int reads = 0;
+        before = args =>
+        {
+            if (args[0] == "/Unmount-Image") throw new IOException("inválida");
+            if (args[0] == "/Get-MountedImageInfo" && ++reads == 3) inventory.Add(Other);
+        };
+        await Assert.ThrowsAsync<IOException>(() => manager.RecoverAsync(workspace, default, allowGlobalCleanup: true));
+        Assert.Equal(new[] { "/Unmount-Image" }, Changes);
+        Assert.Contains(Other, inventory);
+        Assert.True(File.Exists(Journal));
+    }
+
+    [Fact]
+    public async Task CancellationDuringLocalReleasePreventsEvenManualGlobalCleanup()
+    {
+        Save("Invalid");
+        using var stop = new CancellationTokenSource();
+        before = args =>
+        {
+            if (args[0] != "/Unmount-Image") return;
+            stop.Cancel();
+            throw new IOException("inválida");
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            manager.RecoverAsync(workspace, stop.Token, allowGlobalCleanup: true));
+        Assert.Equal(new[] { "/Unmount-Image" }, Changes);
+        Assert.True(File.Exists(Journal));
     }
 
     [Fact]
@@ -643,6 +803,60 @@ public sealed class WimMountManagerTests : IDisposable
         Assert.False(File.Exists(Journal));
     }
 
+    private StudioSession Session() => new(new Progress<MediaProgress>(),
+        new StudioSession.RecoveryServices(parent, () => Assert.True(Directory.Exists(parent)),
+            _ => Task.CompletedTask, manager.RecoverAsync));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SessionPassesCancellationToFirstInventoryWithoutStartingRelease(bool manual)
+    {
+        Save();
+        using var stop = new CancellationTokenSource();
+        await using var session = Session();
+        before = args => { if (args[0] == "/Get-MountedImageInfo") stop.Cancel(); };
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            manual ? session.RecoverOrphansAsync(stop.Token) : session.InitializeAsync(stop.Token));
+        Assert.Equal(stop.Token, error.CancellationToken);
+        Assert.Equal(stop.Token, Assert.Single(calls).Token);
+        Assert.Empty(Changes);
+        Assert.Equal(MountCheck.Pending, session.Recovery.LastCheck);
+        Assert.True(File.Exists(Journal));
+    }
+
+    [Fact]
+    public async Task OnlyExplicitManualSessionRecoveryCanAuthorizeGlobalCleanup()
+    {
+        Save("Invalid");
+        await using var session = Session();
+        session.Recovery.Enabled = true;
+        before = args => { if (args[0] == "/Unmount-Image") throw new IOException("inválida"); };
+        await Assert.ThrowsAsync<AggregateException>(() => session.InitializeAsync(default));
+        Assert.Equal(new[] { "/Unmount-Image", "/Unmount-Image" }, Changes);
+        Assert.Equal(MountCheck.Pending, session.Recovery.LastCheck);
+        Assert.True(File.Exists(Journal));
+        await session.RecoverOrphansAsync(default);
+        Assert.Equal("/Cleanup-Mountpoints", Changes[^1]);
+        Assert.Equal(MountCheck.Recovered, session.Recovery.LastCheck);
+        Assert.False(Directory.Exists(workspace));
+    }
+
+    [Fact]
+    public async Task NewInterruptedWorkspaceInvalidatesTheEarlierClearCheckEvenWithoutAutomaticRecovery()
+    {
+        File.Delete(Marker);
+        await using var session = Session();
+        await session.InitializeAsync(default);
+        Assert.Equal(MountCheck.Clear, session.Recovery.LastCheck);
+        File.WriteAllText(Marker, Path.GetFileName(workspace));
+        Save();
+        await Assert.ThrowsAsync<IOException>(() => session.OpenAsync(Path.Combine(parent, "ausente.iso"), default));
+        Assert.Equal(MountCheck.Pending, session.Recovery.LastCheck);
+        Assert.Empty(calls);
+        Assert.True(File.Exists(Journal));
+    }
+
     public void Dispose()
     {
         // Só há arquivos de teste e no máximo um subdiretório reservado por esta instância.
@@ -651,8 +865,12 @@ public sealed class WimMountManagerTests : IDisposable
             foreach (string file in Directory.GetFiles(record.Mount)) File.Delete(file);
             Directory.Delete(record.Mount, false);
         }
-        foreach (string file in Directory.GetFiles(workspace)) File.Delete(file);
-        Directory.Delete(workspace, false);
+        if (Directory.Exists(workspace))
+        {
+            foreach (string file in Directory.GetFiles(workspace)) File.Delete(file);
+            Directory.Delete(workspace, false);
+        }
+        File.Delete(Path.Combine(parent, ".exclusive"));
         Directory.Delete(parent, false);
     }
 }

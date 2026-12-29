@@ -26,6 +26,45 @@ public static class AppExclusions
 
     private static string Family(string fullName) => fullName[..fullName.IndexOf('_')] + fullName[fullName.LastIndexOf('_')..];
 
+    // Nunca escolher o editor a partir do primeiro pacote que tiver o nome esperado.
+    // O ID de editor é parte da identidade persistente da família, inclusive no RunOnce.
+    public static string? CatalogFamily(PackageDefinition app)
+    {
+        string? publisher = app.Name switch
+        {
+            "5319275A.WhatsAppDesktop" => "cv1g1gvanyjgm",
+            "7EE7776C.LinkedInforWindows" => "w1wdnht996qgy",
+            "SpotifyAB.SpotifyMusic" => "zpdnekdrzrea0",
+            "4DF9E0F8.Netflix" => "mcm4njqhnhss8",
+            "BytedancePte.Ltd.TikTok" => "6yccndn6064se",
+            "Disney.37853FC22B2CE" => "6rarf9sa4v8jt",
+            "AmazonVideo.PrimeVideo" => "pwbj9vvecjh7j",
+            "1424566A.147190DF3DE79" => "nrkff0z59zh0p",
+            "Clipchamp.Clipchamp" => "yxz26nhyzhsrt",
+            "FACEBOOK.FACEBOOK" or "Facebook.Instagram" or "Facebook.InstagramBeta" => "8xx8rvfyw5nnt",
+            "DropboxInc.Dropbox" or "DropboxInc.DropboxOEM" => "xbfy0k16fey96",
+            "MicrosoftCorporationII.QuickAssist" or "MicrosoftCorporationII.MicrosoftFamily" => "8wekyb3d8bbwe",
+            "MSTeams" or "MicrosoftTeams" => "8wekyb3d8bbwe",
+            var name when name.StartsWith("AdobeSystemsIncorporated.", StringComparison.Ordinal) => "ynb6jyjzte8ga",
+            var name when name.StartsWith("king.com.", StringComparison.Ordinal) => "kgqvnymyfvs32",
+            var name when name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
+                          name.StartsWith("MicrosoftWindows.", StringComparison.OrdinalIgnoreCase) => "8wekyb3d8bbwe",
+            _ => null
+        };
+        return publisher == null ? null : app.Name + "_" + publisher;
+    }
+
+    public static bool MatchesPackage(PackageDefinition app, string fullName) =>
+        DismCommands.IsAppxId(fullName) && string.Equals(Family(fullName), CatalogFamily(app), StringComparison.OrdinalIgnoreCase);
+
+    private static HashSet<string> Targets(IReadOnlyList<PackageDefinition> exclusions, string[]? families)
+    {
+        var targets = new HashSet<string>(families ?? [], StringComparer.OrdinalIgnoreCase);
+        foreach (var app in exclusions)
+            targets.Add(CatalogFamily(app) ?? throw new InvalidDataException($"Publicador não confirmado para {app.Name}."));
+        return targets;
+    }
+
     private static bool AllowedFamily(string family) =>
         family is { Length: <= 64 } &&
         Regex.IsMatch(family, @"\A[A-Za-z0-9][A-Za-z0-9.-]{2,49}_[A-Za-z0-9]{13}\z", RegexOptions.CultureInvariant) &&
@@ -64,14 +103,13 @@ public static class AppExclusions
         IReadOnlyList<PackageDefinition> exclusions, IReadOnlyList<Component> inventory, string[]? families = null)
     {
         if (exclusions.Count == 0 && families is not { Length: > 0 }) return requested;
-        var targets = exclusions.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var specific = (families ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var targets = Targets(exclusions, families);
         var handled = requested.Where(c => c.Kind == "Appx").Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var result = requested.ToList();
         foreach (var item in inventory)
         {
             if (item.Kind != "Appx" || !DismCommands.IsAppxId(item.Name) ||
-                !(targets.Contains(item.Name.Split('_', 2)[0]) || specific.Contains(Family(item.Name))) ||
+                !targets.Contains(Family(item.Name)) ||
                 !handled.Add(item.Name)) continue;
             if (DismCommands.Protected(item))
                 throw new InvalidDataException($"O pacote {item.Name} está protegido. Confira as escolhas do primeiro acesso.");
@@ -85,11 +123,10 @@ public static class AppExclusions
     {
         var identities = plan.Where(c => c.Kind == "Appx" && !c.Enable).Select(c => c.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var names = exclusions.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var specific = (families ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var targets = Targets(exclusions, families);
+        foreach (var identity in identities.Where(DismCommands.IsAppxId)) targets.Add(Family(identity));
         var leftovers = remaining.Where(c => c.Kind == "Appx" &&
-                (identities.Contains(c.Name) || names.Contains(c.Name.Split('_', 2)[0]) ||
-                    DismCommands.IsAppxId(c.Name) && specific.Contains(Family(c.Name))))
+                (identities.Contains(c.Name) || DismCommands.IsAppxId(c.Name) && targets.Contains(Family(c.Name))))
             .Select(c => c.Name).ToArray();
         if (leftovers.Length > 0)
             throw new InvalidDataException("O DISM ainda lista aplicativos marcados para remoção. " +
@@ -102,47 +139,203 @@ public static class AppExclusions
     {
         families ??= [];
         ValidateFamilies(families);
-        var names = Resolve(apps.Select(p => p.Id).ToList()).Select(p => "'" + p.Name + "'");
+        var selected = Resolve(apps.Select(p => p.Id).ToList());
+        var targets = Targets(selected, families).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var plan = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes(string.Join("\n", targets))));
         return $$"""
-            # WinForge Studio. Executar uma vez no contexto da nova conta.
+            # WinForge Studio. Na mesma conta, use -Status para consultar ou execute sem parâmetros para retomar.
+            param([switch]$Status)
             $ErrorActionPreference = 'Stop'
-            $names = @({{string.Join(", ", names)}})
-            $families = @({{string.Join(", ", families.Select(f => "'" + f + "'"))}})
+            Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop
+            Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+            $families = @({{string.Join(", ", targets.Select(f => "'" + f + "'"))}})
+            $plan = '{{plan}}'
+            $statePath = Join-Path $env:LOCALAPPDATA 'WinForge-Apps.state.json'
             $log = Join-Path $env:LOCALAPPDATA 'WinForge-Apps.log'
+            $results = [ordered]@{}
+            foreach ($family in $families) { $results[$family] = 'pendente' }
+
             function Write-AppResult([string]$message) {
-                Add-Content -LiteralPath $log -Encoding UTF8 -Value ("{0:s}  {1}" -f (Get-Date), $message) -ErrorAction SilentlyContinue
+                try { Add-Content -LiteralPath $log -Encoding UTF8 -Value ("{0:s}  {1}" -f (Get-Date), $message) }
+                catch { Write-Warning ("Falha ao gravar o log de apps: " + $_.Exception.Message) }
             }
-            try {
-                $packages = @(Get-AppxPackage -PackageTypeFilter Main | Where-Object {
-                    ($_.Name -in $names -or $_.PackageFamilyName -in $families) -and
-                        -not $_.IsFramework -and -not $_.IsResourcePackage -and -not $_.NonRemovable
-                })
-                Write-AppResult ("Aplicativos removíveis encontrados: " + $packages.Count)
-                foreach ($app in $packages) {
-                    try {
-                        Remove-AppxPackage -Package $app.PackageFullName -ErrorAction Stop
-                        Write-AppResult ("Removido: " + $app.PackageFullName)
-                    } catch {
-                        Write-AppResult ("Falha: " + $app.PackageFullName + " - " + $_.Exception.Message)
+
+            function Get-Summary {
+                $counts = [ordered]@{ removidos=0; ausentes=0; preservados=0; falhas=0; pendentes=0 }
+                foreach ($value in $results.Values) {
+                    switch ($value) {
+                        'removido'   { $counts.removidos++ }
+                        'ausente'    { $counts.ausentes++ }
+                        'preservado' { $counts.preservados++ }
+                        'falha'      { $counts.falhas++ }
+                        default      { $counts.pendentes++ }
                     }
                 }
-            } catch {
-                Write-AppResult ("Falha ao listar aplicativos: " + $_.Exception.Message)
-                exit 1
+                return $counts
             }
+
+            function Read-AppState {
+                $file = [IO.FileInfo]::new($statePath)
+                if (-not $file.Exists) { throw "Estado ainda não criado em $statePath." }
+                if ($file.Length -gt 1MB -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Arquivo de estado inseguro em $statePath."
+                }
+                $previous = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($statePath))
+                if ($previous.versao -ne 1 -or $previous.plano -cne $plan) {
+                    throw 'O estado não corresponde ao plano desta imagem. Confira o JSON antes de retomar.'
+                }
+                # O estado só registra progresso. Nunca fornece alvos ou comandos à execução.
+                foreach ($family in $families) {
+                    $value = $previous.familias.$family
+                    if ($value -isnot [string] -or $value -cnotin @('pendente','falha','ausente','removido','preservado')) {
+                        throw "Estado inválido para $family."
+                    }
+                    $results[$family] = $value
+                }
+                return $previous
+            }
+
+            function Save-AppState([string]$phase, [switch]$Initial) {
+                $json = [ordered]@{
+                    versao=1; plano=$plan; atualizadoUtc=[DateTime]::UtcNow.ToString('o')
+                    situacao=$phase; resumo=(Get-Summary); familias=$results
+                } | ConvertTo-Json -Depth 4 -Compress
+                $temp = $statePath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+                $stream = [IO.File]::Open($temp,'CreateNew','Write','None')
+                try {
+                    try {
+                        $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+                        $stream.Write($bytes,0,$bytes.Length)
+                        $stream.Flush($true)
+                    } finally { $stream.Dispose() }
+                    if ($Initial) {
+                        try { [IO.File]::Move($temp,$statePath) }
+                        catch [IO.IOException] {
+                            if (-not [IO.File]::Exists($statePath)) { throw }
+                            Write-AppResult 'Outra execução já iniciou o estado. Aguardando a fila.'
+                        }
+                    } else {
+                        [IO.File]::Replace($temp,$statePath,[NullString]::Value)
+                    }
+                } finally {
+                    if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+                }
+            }
+
+            function Write-Summary([string]$phase) {
+                $line = "$phase | plano $plan | " + (Get-Summary | ConvertTo-Json -Compress)
+                Write-AppResult "$line | Fila em %SystemRoot%\Temp\WinForge_Setup*.log"
+                try {
+                    $path = Join-Path $env:SystemRoot 'Temp\WinForge_Apps_Summary.log'
+                    if (Test-Path -LiteralPath $path) {
+                        $path = Join-Path $env:SystemRoot ("Temp\WinForge_Apps_Summary-" + [Guid]::NewGuid().ToString('N') + '.log')
+                    }
+                    $writer = [IO.StreamWriter]::new([IO.File]::Open($path,'CreateNew','Write','Read'),[Text.Encoding]::UTF8)
+                    try {
+                        $writer.WriteLine($line)
+                        $writer.WriteLine('Conta atual em %LOCALAPPDATA%\WinForge-Apps.log e %LOCALAPPDATA%\WinForge-Apps.state.json')
+                        $writer.WriteLine('Fila de programas em %SystemRoot%\Temp\WinForge_Setup*.log')
+                    } finally { $writer.Dispose() }
+                    Write-AppResult "Resumo em $path"
+                } catch { Write-AppResult ("Não foi possível publicar o resumo na pasta Temp do Windows. " + $_.Exception.Message) }
+            }
+
+            function Invoke-AppPlan {
+                $pending = @($families | Where-Object { $results[$_] -in @('pendente','falha') })
+                if ($pending.Count -eq 0) { return }
+                Save-AppState 'em andamento'
+                Import-Module "$PSHOME\Modules\Appx\Appx.psd1" -ErrorAction Stop
+                $packages = @{}
+                foreach ($item in @(Appx\Get-AppxPackage -PackageTypeFilter Main -ErrorAction Stop)) {
+                    if ($item.PackageFamilyName -in $pending) { $packages[$item.PackageFamilyName] += @($item) }
+                }
+                # Persista ausências em lote. Só uma remoção precisa de gravação imediata.
+                foreach ($family in $pending) {
+                    if (-not $packages.ContainsKey($family)) { $results[$family] = 'ausente' }
+                }
+                Save-AppState 'em andamento'
+                foreach ($family in $pending) {
+                    if (-not $packages.ContainsKey($family)) { continue }
+                    $matchesForFamily = @($packages[$family] | Where-Object {
+                        $_.PackageFamilyName -eq $family -and $_.PackageFullName -and
+                            $_.IsFramework -is [bool] -and $_.IsResourcePackage -is [bool] -and $_.NonRemovable -is [bool] -and
+                            -not $_.IsFramework -and -not $_.IsResourcePackage -and -not $_.NonRemovable
+                    })
+                    if ($matchesForFamily.Count -ne $packages[$family].Count) {
+                        $results[$family] = 'preservado'
+                        Write-AppResult "Preservado por proteção ou metadados incompletos: $family"
+                    } else {
+                        try {
+                            foreach ($app in $matchesForFamily) {
+                                Appx\Remove-AppxPackage -Package $app.PackageFullName -ErrorAction Stop
+                                Write-AppResult ("Removido: " + $app.PackageFullName)
+                            }
+                            $results[$family] = 'removido'
+                        } catch {
+                            $results[$family] = 'falha'
+                            Write-AppResult ("Falha: " + $family + " - " + $_.Exception.Message)
+                        }
+                    }
+                    Save-AppState 'em andamento'
+                }
+            }
+
+            if ($Status) {
+                Read-AppState | ConvertTo-Json -Depth 4
+                exit 0
+            }
+            $mutex = $null
+            $acquired = $false
+            $loaded = $false
+            $exitCode = 1
+            try {
+                if (-not [IO.File]::Exists($statePath)) { Save-AppState 'pendente' -Initial }
+                $mutex = [Threading.Mutex]::new($false, 'Local\WinForge-FirstSignIn-v1')
+                try { $acquired = $mutex.WaitOne(60000) }
+                catch [Threading.AbandonedMutexException] {
+                    $acquired = $true
+                    Write-AppResult 'Sessão interrompida. Relendo o último estado salvo.'
+                }
+                if (-not $acquired) { throw 'Fila de programas ocupada por mais de 60 s. Nenhum aplicativo foi alterado nesta tentativa.' }
+                $null = Read-AppState
+                $loaded = $true
+                Invoke-AppPlan
+                $phase = if ($results.Values -contains 'falha') { 'com falhas' } else { 'concluido' }
+                Save-AppState $phase
+                Write-Summary $phase
+                if ($phase -eq 'concluido') { $exitCode = 0 }
+            } catch {
+                Write-AppResult ("Conferência interrompida. " + $_.Exception.Message)
+                if ($loaded) {
+                    try { Save-AppState 'interrompido' }
+                    catch { Write-AppResult ("Falha ao salvar estado de interrupção. " + $_.Exception.Message) }
+                    Write-Summary 'interrompido'
+                }
+            } finally {
+                if ($exitCode -ne 0) {
+                    Write-AppResult 'Consulte %SystemRoot%\WinForge\FirstSignInApps.ps1 com -Status ou execute sem parâmetros para retomar na mesma conta.'
+                }
+                if ($null -ne $mutex) {
+                    try { if ($acquired) { $mutex.ReleaseMutex() } }
+                    finally { $mutex.Dispose() }
+                }
+            }
+            exit $exitCode
             """;
     }
 
-    internal static async Task WriteAsync(string mount, bool minimalPins, PackageDefinition[] apps, CancellationToken ct,
+    internal static async Task WriteAsync(string mount, TweakDefinition? pins, PackageDefinition[] apps, CancellationToken ct,
         string[]? families = null)
     {
         ct.ThrowIfCancellationRequested();
         bool hasApps = apps.Length > 0 || families is { Length: > 0 };
-        if (!minimalPins && !hasApps) return;
+        if (pins == null && !hasApps) return;
         var directory = OfflineRegistry.VerifiedPath(mount, RelativeRoot);
         Directory.CreateDirectory(directory);
-        if (minimalPins)
-            await WriteFileAsync(Path.GetFileName(Catalog.StartLayoutPath), Catalog.StartLayout, new UTF8Encoding(false));
+        if (pins != null)
+            await WriteFileAsync(Path.GetFileName(Catalog.StartLayoutPath),
+                pins.TechnicalImplementation.WriteFiles![Catalog.StartLayoutPath], new UTF8Encoding(false));
         if (hasApps)
             await WriteFileAsync(ScriptName, Script(apps, families), new UTF8Encoding(true)); // Windows PowerShell 5.1 lê UTF-8 com BOM.
 

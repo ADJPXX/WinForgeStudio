@@ -24,10 +24,29 @@ public class Dialogs
         return dlg.ShowDialog() == true ? dlg.FolderName : null;
     }
 
+    public virtual string? WorkspaceFolder()
+    {
+        var dialog = new OpenFolderDialog { Title = "Escolha uma pasta local NTFS para os trabalhos do WinForge" };
+        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+    }
+
     public virtual string? Save(string filter, string name)
     {
         var dlg = new SaveFileDialog { Filter = filter, FileName = name, AddExtension = true, OverwritePrompt = true };
         return dlg.ShowDialog() == true ? dlg.FileName : null;
+    }
+
+    public virtual string? SaveDiagnostic()
+    {
+        // A publicação exige um arquivo novo. Não oferecer a substituição de um ZIP existente.
+        var dialog = new SaveFileDialog
+        {
+            Title = "Escolha um novo arquivo para o diagnóstico",
+            FileName = $"WinForge-Diagnostico-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            Filter = "Diagnóstico do WinForge|*.zip", DefaultExt = ".zip",
+            AddExtension = true, CheckPathExists = true, OverwritePrompt = false
+        };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
     public virtual bool Confirm(string text) => MessageBox.Show(text, "WinForge Studio", MessageBoxButton.YesNo,
@@ -35,6 +54,7 @@ public class Dialogs
 
     public virtual void Alert(string text) => MessageBox.Show(text, "WinForge Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
     public virtual void Info(string text) => MessageBox.Show(text, "WinForge Studio", MessageBoxButton.OK, MessageBoxImage.Information);
+    public virtual void CopyText(string text) => Clipboard.SetText(text);
 }
 
 public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProgress>, IAsyncDisposable
@@ -65,7 +85,29 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
         else if (ex.InnerException is { } inner) RecordError(inner);
     }
 
-    public ValueTask DisposeAsync() => disk?.DisposeAsync() ?? ValueTask.CompletedTask;
+    private volatile string[] passwordMasks = [];
+    internal void SetPasswordMask(string password)
+    {
+        // Cobrir o texto original e as duas representações comuns em mensagens de erro do XML.
+        passwordMasks = password.Length == 0 ? [] : new[]
+        {
+            System.Security.SecurityElement.Escape(password)!,
+            password.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;"),
+            password
+        }.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    internal string Redact(string text)
+    {
+        foreach (var mask in passwordMasks) text = text.Replace(mask, "[oculto]", StringComparison.Ordinal);
+        return text;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        passwordMasks = [];
+        return disk?.DisposeAsync() ?? ValueTask.CompletedTask;
+    }
 
     public ConsoleModel() : this(Application.Current?.Dispatcher) { }
     internal ConsoleModel(System.Windows.Threading.Dispatcher? dispatcher) => this.dispatcher = dispatcher;
@@ -91,6 +133,10 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
 
     public void Report(MediaProgress value)
     {
+        // Mensagens do motor podem chegar diretamente, sem passar pelo tratamento de exceções.
+        // Filtrar antes de abreviar para não deixar o início da senha na fronteira do corte.
+        if (passwordMasks.Length != 0)
+            value = value with { Stage = Redact(value.Stage), Message = Redact(value.Message) };
         // O Dispatcher recebe no máximo uma solicitação pendente por vez. A saída de um
         // processo não precisa aguardar a renderização para o leitor continuar drenando.
         lock (sync)
@@ -108,6 +154,11 @@ public sealed partial class ConsoleModel : ObservableObject, IProgress<MediaProg
             }
             // Manter a última porcentagem da etapa mesmo quando o início do lote
             // já saiu da janela visível de 600 linhas.
+            if (value.ResetPercent)
+            {
+                pendingPercent = 0;
+                pendingUnknown = true;
+            }
             if (value.Stage != latest?.Stage || value.Percent.HasValue) pendingUnknown = !value.Percent.HasValue;
             if (value.Percent is double percentage) pendingPercent = percentage;
             latest = value;
@@ -186,6 +237,7 @@ public sealed partial class StudioViewModel
 
     private async Task CheckMountsAsync(bool manual, CancellationToken token)
     {
+        HideResidues();
         checkingMounts = true;
         NotifyCleanup();
         try
@@ -220,11 +272,20 @@ public sealed partial class StudioViewModel
         SelectPromotionsCommand.NotifyCanExecuteChanged();
         SelectFilteredAppsCommand.NotifyCanExecuteChanged();
         GenerateCommand.NotifyCanExecuteChanged();
+        PreviewPlanCommand.NotifyCanExecuteChanged();
         LocalCommand.NotifyCanExecuteChanged();
         LoadProfileCommand.NotifyCanExecuteChanged();
         SaveProfileCommand.NotifyCanExecuteChanged();
         SaveLogCommand.NotifyCanExecuteChanged();
+        ExportDiagnosticCommand.NotifyCanExecuteChanged();
+        SelectOneDriveCommand.NotifyCanExecuteChanged();
         RecoverOrphansCommand.NotifyCanExecuteChanged();
+        ShowResiduesCommand.NotifyCanExecuteChanged();
+        RefreshResiduesCommand.NotifyCanExecuteChanged();
+        CopyResidueDiagnosticCommand.NotifyCanExecuteChanged();
+        DeleteResidueCommand.NotifyCanExecuteChanged();
+        ChooseWorkspaceCommand.NotifyCanExecuteChanged();
+        RestoreWorkspaceCommand.NotifyCanExecuteChanged();
         ToggleRecoveryCommand.NotifyCanExecuteChanged();
     }
 
@@ -238,7 +299,13 @@ public sealed partial class StudioViewModel
 
     public Task InitializeAsync() => RunAsync("Verificando sessões", async token =>
     {
-        try { ApplyRecoveryPreference(await Task.Run(recoveryPreferences.Load, token)); }
+        WorkspaceSettings workspace = new(null, []);
+        try
+        {
+            var settings = await Task.Run(recoveryPreferences.LoadSettings, token);
+            ApplyRecoveryPreference(settings.AutomaticRecovery);
+            workspace = settings.Workspace;
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             ApplyRecoveryPreference(false);
@@ -246,6 +313,7 @@ public sealed partial class StudioViewModel
             Log.Report(new("Aviso", "Preferência de recuperação indisponível. " + ex.Message));
             Log.Expanded = true;
         }
+        await LoadWorkspaceAsync(workspace, token);
         await CheckMountsAsync(false, token);
     });
 
@@ -286,6 +354,25 @@ public sealed partial class StudioViewModel
             session.Recovery.FileAsync(() => UserFiles.ExportLogAsync(path, lines, ct), ct), ct));
     }
 
+    [RelayCommand(CanExecute = nameof(Idle))]
+    private async Task ExportDiagnosticAsync()
+    {
+        if (!Idle) return;
+        Inspector = Guide.Diagnostic;
+        if (dialogs.SaveDiagnostic() is not string path) return;
+        await RunAsync("Exportar diagnóstico", async ct =>
+        {
+            var profile = Snapshot();
+            var lines = Log.Snapshot();
+            string? current = Log.LogFile;
+            await Task.Run(() => DiagnosticBundle.ExportAsync(path, profile, lines, current, SessionLog.Folder,
+                session as IDiagnosticSession, ct), ct);
+            if (!closing) dialogs.Info("Diagnóstico salvo em\n" + path +
+                "\n\nO ZIP contém resumos técnicos. Algumas fontes podem estar indisponíveis. " +
+                "O WinForge.json do diagnóstico não restaura perfis. Confira os dados antes de compartilhar. Nada foi enviado.");
+        });
+    }
+
     internal async Task RunAsync(string title, Func<CancellationToken, Task> work)
     {
         if (closing || !operation.Wait(0)) return;
@@ -309,13 +396,12 @@ public sealed partial class StudioViewModel
             }
             catch (Exception ex)
             {
-                string Redact(string text) => setup.Password.Length == 0 ? text : text.Replace(setup.Password, "[oculto]");
-                string message = Redact(ex.Message);
+                string message = Log.Redact(ex.Message);
                 Log.RecordError(ex);
                 if (ex is AggregateException group)
                 {
                     var causes = group.Flatten().InnerExceptions;
-                    var details = causes.Select(cause => Redact(cause.Message)).Distinct().ToArray();
+                    var details = causes.Select(cause => Log.Redact(cause.Message)).Distinct().ToArray();
                     foreach (string detail in details) Log.Report(new("Detalhe da falha", detail, 0));
                     if (details.Length < causes.Count || session.Recovery.LastCheck == MountCheck.Pending)
                         message = string.Join("\n\n", details.Take(3));
@@ -347,9 +433,14 @@ public sealed partial class StudioViewModel
     internal void RequestStop()
     {
         if (active is not { IsCancellationRequested: false } current) return;
-        Log.Report(new("Cancelando", "Aguardando o encerramento das ferramentas e a liberação da imagem."));
+        Log.Report(new("Cancelando", Log.Stage == "Gerar ISO" && Log.Message.Contains("IMAPI2")
+            ? "O Windows precisa concluir a chamada IMAPI2 em andamento para liberar a mídia. Aguarde."
+            : "Aguardando o encerramento das ferramentas e a liberação da imagem."));
         try { current.Cancel(); }
-        catch (ObjectDisposedException) when (!ReferenceEquals(current, active)) { }
+        catch (ObjectDisposedException ex) when (!ReferenceEquals(current, active))
+        {
+            Trace.TraceInformation("Operação já concluída ao cancelar. {0}", ex.Message);
+        }
         catch (AggregateException e) { Log.Report(new("Aviso de cancelamento", e.Message)); }
     }
 
@@ -371,7 +462,7 @@ public sealed partial class StudioViewModel
         catch (Exception e)
         {
             Log.Report(new("Recuperação pendente", e.Message));
-            dialogs.Alert("A recuperação continuará na próxima abertura.\n" + e.Message);
+            dialogs.Alert("A recuperação continuará na próxima abertura.\n" + Log.Redact(e.Message));
         }
         finally
         {

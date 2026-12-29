@@ -207,6 +207,17 @@ public partial class MainWindow : Window
 
     private void ScrollTo(Help requested, string title)
     {
+        if (ReferenceEquals(requested, Guide.Workspace))
+        {
+            model.WorkspaceExpanded = true;
+            WorkspaceChooser.Focus();
+            return;
+        }
+        if (ReferenceEquals(requested, Guide.Residues))
+        {
+            ResidueButton.Focus();
+            return;
+        }
         if (ReferenceEquals(requested, Guide.Recovery))
         {
             CleanupNow.Focus();
@@ -344,8 +355,28 @@ public partial class MainWindow : Window
         elapsedTimer.Stop();
         xmlTimer.Stop();
         IsEnabled = false;
-        await model.CloseAsync();
-        stopped = true;
-        _ = Dispatcher.BeginInvoke(Close);
+        try
+        {
+            await model.CloseAsync();
+            if (model.Log.LogFile != null && model.Log.FileError != null)
+                WarnOnExit("O log da sessão pode estar incompleto. Confira o espaço livre e as permissões da pasta de logs.");
+        }
+        catch (Exception error)
+        {
+            model.Log.RecordError(error);
+            WarnOnExit($"O encerramento não foi confirmado (0x{error.HResult:X8}). Confira as sessões na próxima abertura.");
+        }
+        finally
+        {
+            stopped = true;
+            if (!Dispatcher.HasShutdownStarted) _ = Dispatcher.BeginInvoke(Close);
+        }
+
+        void WarnOnExit(string warning)
+        {
+            Trace.TraceError(warning);
+            if (!Dispatcher.HasShutdownStarted)
+                MessageBox.Show(this, warning, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 }

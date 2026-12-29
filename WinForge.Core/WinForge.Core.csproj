@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="WinForge.HandleCheck" />
     <EmbeddedResource Include="..\Export-WinForgeApps.ps1" LogicalName="Export-WinForgeApps.ps1" />
+    <EmbeddedResource Include="Provision\InstallerJob.cs.txt" WithCulture="false" LogicalName="WinForge.InstallerJob.cs" />
     <ProjectReference Include="..\WinForge.KnowledgeBase\WinForge.KnowledgeBase.csproj" />
   </ItemGroup>
 </Project>

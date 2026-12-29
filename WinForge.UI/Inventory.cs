@@ -20,7 +20,7 @@ public sealed partial class StudioViewModel
     private const int ImageOnly = 10, StartMenu = 11;
     public bool ShowPromotionSelection => KindIndex is 0 or Promotions;
     public bool ShowUnlock => KindIndex is 3 or 4;
-    public string ComponentCount => HasProfileApps ? $"{profileApps.Length} apps do JSON  •  Imagem ainda não conferida" :
+    public string ComponentCount => HasProfileApps ? $"{profileApps.Length + pendingFamilies.Length} itens do JSON  •  Imagem ainda não conferida" :
         inventory is null ? "Escolha a edição e abra Apps da ISO para consultar os aplicativos." :
         (inventory.Apps.Apps.Count == 0 && inventory.Apps.Warning != null
             ? "Appx sem confirmação" : $"{inventory.Apps.Apps.Count} Appx provisionados") +
@@ -58,6 +58,9 @@ public sealed partial class StudioViewModel
         get
         {
             if (ShowInstalled) return InstalledSummary;
+            if (KindIndex == FirstAccess) return ComponentList.Any()
+                ? "Conferir no primeiro acesso de cada conta. O DISM só remove famílias confirmadas na imagem."
+                : "Nenhuma família de aplicativo com estes filtros.";
             if (ShowPromotions) return ComponentList.Any()
                 ? "Escolhas para novas contas. A lista inclui apps que podem chegar depois da instalação."
                 : "Nenhuma opção com estes filtros.";
@@ -134,13 +137,14 @@ public sealed partial class StudioViewModel
         string text = SearchIndex.Normalize(AppFilter.Trim());
         if (KindIndex == 5) rows = Unconfirmed();
         if (ShowPromotions) rows = appSettings.Concat(SignInChoices);
+        if (KindIndex == FirstAccess) rows = SignInChoices;
         if (KindIndex == 0) rows = rows.Concat(profileApps).Concat(AppCatalogRemainder());
         return rows.Where(row => Accept(row.Help) && (KindIndex switch
             {
                 1 => row.Group == "Feature",
                 2 => row.Group == "Capability",
                 3 => row.Group == "Package",
-                4 or 5 or Promotions => true,
+                4 or 5 or Promotions or FirstAccess => true,
                 7 => (row.Group == "Appx" || row == oneDrive) && row.Available,
                 8 => row.Group == "SystemApps",
                 9 => row.Group == "Win32" || row == oneDrive,
@@ -186,7 +190,8 @@ public sealed partial class StudioViewModel
         filteredComponents = null;
         searchRows = null;
         inventory = null;
-        profileApps = [];
+        profileApps = pendingFamilies = [];
+        waitingForMedia = null;
         Components.Clear();
         staged.Clear();
         observedExclusions = [];
@@ -210,9 +215,17 @@ public sealed partial class StudioViewModel
             string hint = item.Kind == "Appx" ? $"Appx provisionado  •  {action}" : $"{item.Kind}  •  {item.State}  →  {action}";
             if (item.Kind == "Appx" && !help.HasMetadata)
                 help = help with { Title = item.Name.Split('_', 2)[0] };
+            var signIn = item.Kind == "Appx" ? firstSignInById.GetValueOrDefault(help.Id) : null;
+            if (signIn?.Item is PackageDefinition definition && !AppExclusions.MatchesPackage(definition, item.Name))
+            {
+                signIn = null;
+                hint = "Appx • publicador diferente do catálogo • " + item.Name;
+                help = help with { Risk = Risk.Advanced,
+                    Risks = "Identidade diferente da família catalogada. Confira o publicador antes de remover. " + help.Risks };
+            }
             entries.Add(new Choice(item, help, item.Kind, hint, Changed)
             {
-                SignInOption = item.Kind == "Appx" ? firstSignInById.GetValueOrDefault(help.Id) : null,
+                SignInOption = signIn,
                 Available = !item.Locked && (item.Kind != "Package" || Unlock.Selected)
             });
         }
@@ -239,7 +252,7 @@ public sealed partial class StudioViewModel
         }
 
         filteredComponents = null;
-        profileApps = [];
+        profileApps = pendingFamilies = [];
         inventory = result;
         var batching = batch;
         batch = true;
@@ -275,7 +288,7 @@ public sealed partial class StudioViewModel
 
     private void EnsureAppsVisible()
     {
-        if (View != 1 || KindIndex == 5 || ShowPromotions || ShowInstalled || HasProfileApps ||
+        if (View != 1 || KindIndex is 5 or FirstAccess || ShowPromotions || ShowInstalled || HasProfileApps ||
             !HasSource || Primary == null || !Idle || batch || inventory != null) return;
         _ = RunAsync("Ler aplicativos da edição", ReadAppsAsync);
     }
@@ -307,14 +320,22 @@ public sealed partial class StudioViewModel
     private async Task ReadAppsAsync(CancellationToken token, bool force)
     {
         var edition = Primary ?? throw new InvalidOperationException("Abra uma imagem primeiro.");
-        var scan = await ScanAsync(edition, false, token, force);
+        var scan = await ScanAsync(edition, NeedsFullInventory, token, force);
         if (edition != Primary) return;
         if (!AcceptInspection(scan with { Other = scan.Other ?? inventory?.Other }, token)) return;
         if (force && ShowAdvanced) ResetAppFilters();
     }
 
     [RelayCommand(CanExecute = nameof(Idle))]
-    private Task ScanAppsAsync() => RunAsync(ScanAppsLabel, token => ReadAppsAsync(token, !HasProfileApps));
+    private Task ScanAppsAsync() => RunAsync(ScanAppsLabel, async token =>
+    {
+        if (Primary == null)
+        {
+            if (dialogs.Open(ImageFilter).FirstOrDefault() is not string image) return;
+            await OpenImageAsync(image, token);
+        }
+        await ReadAppsAsync(token, !HasProfileApps);
+    });
 
     [RelayCommand(CanExecute = nameof(Idle))]
     private Task InspectAsync() => RunAsync("Ler recursos e pacotes", async token =>

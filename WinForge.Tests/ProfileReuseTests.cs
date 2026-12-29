@@ -5,6 +5,37 @@ namespace WinForge.Tests;
 
 public sealed class ProfileReuseTests
 {
+    [Fact]
+    public void SavedWriterUsesTypedOptionsAndRejectsPathsAndUnknownValues()
+    {
+        var legacy = StudioProfile.Load("""{"Version":1}""");
+        Assert.Equal(new IsoOptions(), legacy.Iso);
+        var configured = new StudioProfile { Iso = new(IsoWriter.Oscdimg, "PRO_24H2") };
+        Assert.Equal(configured.Iso, StudioProfile.Load(configured.Save()).Iso);
+        Assert.ThrowsAny<ArgumentException>(() => StudioProfile.Load("""{"Iso":{"Writer":13}}"""));
+        Assert.ThrowsAny<ArgumentException>(() => StudioProfile.Load("""{"Iso":{"Label":"..\\tool"}}"""));
+        Assert.Throws<InvalidDataException>(() => StudioProfile.Load("""{"Iso":null}"""));
+    }
+
+    [Fact]
+    public void MasteringAcceptsOneInstallContainerOrAnUnbrokenSequenceOfSegments()
+    {
+        var media = Directory.CreateTempSubdirectory("WFSegments");
+        try
+        {
+            string dir = media.CreateSubdirectory("sources").FullName;
+            File.WriteAllText(Path.Combine(dir, "install.swm"), "part1");
+            File.WriteAllText(Path.Combine(dir, "install3.swm"), "part3");
+            Assert.Throws<InvalidDataException>(() => MediaEngine.InstallFiles(media.FullName));
+            File.WriteAllText(Path.Combine(dir, "install2.swm"), "part2");
+            var files = MediaEngine.InstallFiles(media.FullName);
+            Assert.Equal(["part1", "part2", "part3"], files.Select(File.ReadAllText));
+            File.WriteAllText(Path.Combine(dir, "install.esd"), "different");
+            Assert.Throws<InvalidDataException>(() => MediaEngine.InstallFiles(media.FullName));
+        }
+        finally { media.Delete(true); }
+    }
+
     private static readonly Edition Pro = new(6, "Windows 11 Pro", "10.0.26100.1", "x64", 7500);
     private static readonly Edition Home = new(1, "Windows 11 Home", Pro.Version, "x64", 7400);
     private static readonly Edition Setup = new(2, "Windows Setup", Pro.Version, "x64", 450);

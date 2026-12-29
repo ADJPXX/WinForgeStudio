@@ -30,19 +30,39 @@ public partial class App : Application
             Shutdown(1);
         }
     }
+    // OnExit é síncrono e o Dispatcher pode já ter parado. Iniciar também a primeira
+    // chamada de DisposeAsync fora dele evita capturá-lo dentro de qualquer serviço.
+    // Somente serviços independentes da UI são descartáveis no contêiner.
+    internal static void DisposeOnExit(IAsyncDisposable provider) =>
+        Task.Run(async () => await provider.DisposeAsync().ConfigureAwait(false)).GetAwaiter().GetResult();
+
     protected override void OnExit(ExitEventArgs e)
     {
         // A janela já aguardou CloseAsync no fluxo normal. Uma saída solicitada pelo
         // sistema pode pular esse fluxo, por isso o Core não depende do Dispatcher.
+        var provider = Interlocked.Exchange(ref services, null);
+        var model = MainWindow?.DataContext as StudioViewModel;
         try
         {
-            if (services != null)
+            if (provider != null)
             {
-                if (MainWindow?.DataContext is StudioViewModel model) model.RequestStop();
-                services.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                try { model?.RequestStop(); }
+                catch (Exception error)
+                {
+                    model?.Log.RecordError(error);
+                    System.Diagnostics.Trace.TraceError("Falha ao solicitar cancelamento na saída. {0} • 0x{1:X8}",
+                        error.GetType().Name, error.HResult);
+                }
+                finally { DisposeOnExit(provider); }
             }
         }
-        catch (Exception error) { System.Diagnostics.Trace.TraceError(error.ToString()); }
+        catch (Exception error)
+        {
+            // O próprio log pode estar encerrado. Não registrar mensagens livres com credenciais.
+            System.Diagnostics.Trace.TraceError("Falha ao liberar serviços do WinForge. {0} • 0x{1:X8} • {2}",
+                error.GetType().Name, error.HResult, error.StackTrace);
+            e.ApplicationExitCode = 1;
+        }
         finally { base.OnExit(e); }
     }
 }

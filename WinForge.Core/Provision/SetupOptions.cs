@@ -17,6 +17,7 @@ public sealed class SetupOptions
     public bool AcceptEula { get; set; }
     public string UserName { get; set; } = "";
     [JsonIgnore] public string Password { get; set; } = "";
+    [JsonIgnore] public bool OmitLocalPassword { get; set; }
     public bool AutoLogon { get; set; }
     public string ComputerName { get; set; } = "";
     public string Language { get; set; } = "";
@@ -28,6 +29,8 @@ public sealed class SetupOptions
     [JsonIgnore] public string ConfirmErase { get; set; } = "";
     public bool SetupComplete { get; set; }
     public bool ShowProgress { get; set; }
+    public string InstallerTimeoutMinutes { get; set; } = "";
+    public bool CleanupInstallers { get; set; }
 }
 
 public static partial class Provision
@@ -40,6 +43,11 @@ public static partial class Provision
     private const string Region = "Instalação · Região";
     private const string Disk = "Instalação · Disco";
     private const string Apps = "Programas · Execução";
+
+    public const string RecoveryLayout =
+        "EFI de 300 MiB (FAT32) → MSR de 16 MiB → Windows (NTFS) → recuperação WinRE de 1.536 MiB (NTFS)";
+
+    public static bool CanPartition(SetupOptions options) => options.Partition && Confirmed(options);
 
     private static Help Hardware(string id, string title, string description, string benefits, string risks) =>
         new(title, "Instalação · Windows 11", description, benefits,
@@ -94,6 +102,11 @@ public static partial class Provision
             "Permite entrar e executar a fila de instalação sem depender de um perfil online, quando aceito pela edição.",
             "A conta terá controle total da máquina. Use até 20 caracteres, com espaços apenas no meio do nome, e uma senha exclusiva.",
             Risk.Advanced, "<LocalAccount wcm:action=\"add\"><Name>…</Name><Group>Administrators</Group></LocalAccount>"),
+        [nameof(SetupOptions.OmitLocalPassword)] = new("Omitir senha nesta instalação", User,
+            "Solicita uma conta local sem informar senha no XML. Requer nome preenchido, senha vazia e entrada automática desmarcada.",
+            "Evita incluir uma credencial na mídia de um laboratório descartável. A opção precisa ser escolhida a cada importação.",
+            "Risco crítico de acesso local com privilégios administrativos. A política da edição pode recusar a conta ou exigir senha no OOBE. Prefira uma senha temporária exclusiva.",
+            Risk.Advanced, "oobeSystem → LocalAccount sem Password e sem AutoLogon. O consentimento fica fora do JSON."),
         [nameof(SetupOptions.Password)] = new("Senha temporária da conta", User,
             "Define a senha do administrador criado na instalação. A prévia oculta o valor e perfis JSON não o armazenam.",
             "Permite definir uma credencial diferente a cada compilação da mídia.",
@@ -130,15 +143,17 @@ public static partial class Provision
             "Escolher outra região desloca horários locais. O identificador deve existir na versão de destino.",
             Risk.Safe, "specialize → Microsoft-Windows-Shell-Setup → TimeZone"),
         [nameof(SetupOptions.Partition)] = new("Apagar disco e instalar em UEFI/GPT", Disk,
-            "O instalador apaga todas as partições do disco indicado, cria EFI de 300 MB, MSR de 16 MB e usa o restante para o Windows.",
-            "Automatiza uma instalação limpa do primeiro índice exportado em uma máquina dedicada com boot UEFI.",
-            "PERDA TOTAL DOS DADOS DO DISCO ao iniciar a instalação com esta mídia. Confira a ordem dos discos no instalador. O layout não reserva uma partição WinRE separada.",
-            Risk.Advanced, "windowsPE → DiskConfiguration/Disk/WillWipeDisk = true\nImageInstall/OSImage → índice 1, partição 3"),
+            "Por padrão, a escolha das partições é manual. Ao ativar, o Windows PE iniciado em UEFI apaga o disco indicado e prepara o esquema GPT. " + RecoveryLayout + ".",
+            "Reserva espaço para as ferramentas de recuperação após a partição do Windows. Instala o primeiro índice exportado.",
+            "PERDA TOTAL DOS DADOS DO DISCO ao iniciar a instalação com esta mídia. Verifique a numeração dos discos no destino. A partição reservada não garante a ativação do WinRE. Após instalar, confira com reagentc /info.",
+            Risk.Advanced, @"boot.wim → windowsPE → RunSynchronous → X:\Windows\System32\WinForge-Partition.cmd" +
+                "\nDiskPart → WinRE • DE94BBA4-06D1-4D40-A16A-BFD50179D6AC • GPT 0x8000000000000001" +
+                "\nImageInstall/OSImage/InstallTo → partição do Windows. O ID depende da ordem de criação."),
         [nameof(SetupOptions.DiskNumber)] = new("Número do disco de destino", Disk,
             "Índice físico de 0 a 255 visto pelo Windows PE no equipamento de destino. Só tem efeito com particionamento ativo.",
             "Direciona a instalação a um disco específico em máquinas com várias unidades.",
             "A numeração do equipamento de destino pode mudar com controladores ou dispositivos USB. Um índice incorreto apaga o disco errado.",
-            Risk.Advanced, "DiskConfiguration/Disk/DiskID e ImageInstall/OSImage/InstallTo/DiskID"),
+            Risk.Advanced, "Windows PE → DiskPart → select disk N\nImageInstall/OSImage/InstallTo/DiskID → N"),
         [nameof(SetupOptions.ConfirmErase)] = new("Confirmar com APAGAR 0 ou outro índice", Disk,
             "Digite APAGAR seguido de espaço e do número do disco. Esta confirmação local é obrigatória para gerar uma mídia que apaga dados.",
             "Exige conferir novamente o destino sempre que um perfil é carregado ou o número do disco muda.",
@@ -153,6 +168,16 @@ public static partial class Provision
             "Apresenta uma janela de console com a posição e o nome do item em execução na fila.",
             "Ajuda a distinguir um instalador demorado de uma tarefa interrompida.",
             "Fechar a janela pode interromper a sequência. A opção exige FirstLogonCommands e um primeiro usuário administrador.",
-            Risk.Safe, @"FirstLogonCommands → RequiresUserInput = true → WinForge.ps1 → Write-Progress")
+            Risk.Safe, @"FirstLogonCommands → RequiresUserInput = true → WinForge.ps1 → Write-Progress"),
+        [nameof(SetupOptions.InstallerTimeoutMinutes)] = new("Prazo por item em minutos", Apps,
+            "Deixe em branco para usar 60 minutos ou informe um inteiro de 1 a 360. O prazo começa ao iniciar cada item.",
+            "Interrompe a fila se um programa não responder. Ao executar o script outra vez, as etapas já confirmadas são puladas.",
+            "Uma interrupção pode deixar o programa parcialmente instalado. Confira o log e o estado do programa antes de retomar.",
+            Risk.Moderate, @"%SystemRoot%\Temp\WinForge_Setup.log" + "\n" + @"%SystemRoot%\Setup\Scripts\WinForge.ps1"),
+        [nameof(SetupOptions.CleanupInstallers)] = new("Excluir instaladores só após o sucesso de toda a fila", Apps,
+            "Se uma etapa de instalação falhar, todas as cópias ficam disponíveis para retomar a fila. Após o sucesso de todos os itens, confere de novo cada SHA-256 antes de excluir a cópia.",
+            "Libera espaço no Windows instalado. Os originais e a ISO continuam disponíveis.",
+            "O reparo ou a instalação de componentes adicionais pode depender dos arquivos originais. Se precisar deles depois, desmarque a opção. Uma falha durante a limpeza pode deixar parte das cópias.",
+            Risk.Moderate, @"%SystemDrive%\Setup\Apps\ → WinForge.json → SHA-256")
     };
 }

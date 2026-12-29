@@ -172,7 +172,7 @@ public sealed class MetadataTests
         Assert.Contains("CRÍTICO", store.Risks);
         Assert.Contains("Game Pass", Catalog.Packages.Single(p => p.Name == "Microsoft.XboxIdentityProvider").Risks);
         foreach (string id in new[] { "Microsoft.WindowsStore", "MicrosoftWindows.Client.AIX" })
-            Assert.True(DismCommands.Protected(new("Appx", id + "_1.0.0.0_x64__publisher", "Provisioned", false, "")));
+            Assert.True(DismCommands.Protected(new("Appx", id + "_1.0.0.0_x64__8wekyb3d8bbwe", "Provisioned", false, "")));
         Assert.True(DismCommands.Protected(new("Capability", "Edge.Webview2.Platform~~~~", "Installed", false, "")));
         Assert.DoesNotContain(Catalog.Packages, p => p.Kind == "Feature" && p.Name == "MicrosoftEdge");
     }
@@ -247,16 +247,18 @@ public sealed class MetadataTests
     }
 
     [Theory]
-    [InlineData(19045, false, true)]
-    [InlineData(22631, false, true)]
-    [InlineData(26100, true, false)]
-    [InlineData(26200, true, false)]
-    public void VersionCompatibilityIsReflectedInTheInspector(int build, bool recall, bool wordPad)
+    [InlineData("Windows 10 Pro", "10.0.19045.1", false, true)]
+    [InlineData("Windows 11 Pro", "10.0.22631.1", false, true)]
+    [InlineData("Windows 11 Pro", "10.0.26100.3914", false, false)]
+    [InlineData("Windows 11 Pro", "10.0.26100.3915", true, false)]
+    [InlineData("Windows 11 Home", "10.0.26100.3915", false, false)]
+    [InlineData("Windows 11 Pro", "10.0.26200.1", true, false)]
+    public void VersionCompatibilityIsReflectedInTheInspector(string edition, string version, bool recall, bool wordPad)
     {
         var console = new ConsoleModel();
         var vm = new StudioViewModel(new StudioSession(console), new Dialogs(), console)
         {
-            Primary = new EditionRow(new(1, "Windows", $"10.0.{build}.1", "x64", 100))
+            Primary = new EditionRow(new(1, edition, version, "x64", 100))
         };
         vm.Inspector = Catalog.Tweaks.Single(x => x.Id == "priv-disable-recall-snapshots").Help;
         Assert.Equal(recall, !vm.OutsideSupport);

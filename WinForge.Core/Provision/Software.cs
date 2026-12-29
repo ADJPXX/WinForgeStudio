@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,11 +22,14 @@ public static partial class Provision
         bool managed = source.StartsWith(WingetPrefix, StringComparison.Ordinal);
         string command = managed
             ? "winget " + string.Join(' ', DownloadArgs(source, "<temporário>")) +
-              "\nO WinGet verifica o hash do manifesto. Se entregar MSI, o padrão muda para msiexec /i <arquivo> " + MsiArgs + "."
+              "\nSem versão fixada. O WinGet seleciona a versão disponível e verifica o hash do manifesto. O limite da pasta é 1 GiB. " +
+              "A opção --skip-dependencies ignora dependências e recursos do Windows. Se entregar MSI, o padrão muda para msiexec /i <arquivo> " + MsiArgs + "."
             : source + "\nSHA-256 " + hash;
         command += source == DxUrl
             ? "\nExtração /Q /T:<pasta temporária> → DXSETUP.exe " + args
             : "\nArgumentos padrão do EXE → " + args;
+        if (managed)
+            risks += " O WinGet pode escolher uma versão diferente a cada geração. Inclua os pré-requisitos antes deste item na fila. Para fixar a versão, importe um instalador local.";
         return new(title, source, args, hash, new(title, "Programas · Catálogo x64", description, benefit,
             risks + " Inclua apenas se puder redistribuir o programa. O download ocorre na geração da mídia.",
             source == VcUrl ? Risk.Advanced : Risk.Moderate, command));
@@ -80,7 +84,7 @@ public static partial class Provision
     private static bool Supported(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".exe" or ".msi" or ".msix" or ".bat" or ".ps1";
 
-    private static string RequireLocal(string source, bool importing = false)
+    internal static string RequireLocal(string source, bool importing = false)
     {
         if (!Path.IsPathFullyQualified(source) || source[1] != ':' || source.AsSpan(2).Contains(':') ||
             !Supported(source) || new DriveInfo(source[..2]).DriveType == DriveType.Network)
@@ -98,7 +102,7 @@ public static partial class Provision
         if ((!importing && !File.Exists(source)) ||
             (File.GetAttributes(source) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             throw new ArgumentException("Escolha um instalador existente sem links.");
-        return source;
+        return MediaEngine.ValidateMediaPath(source);
     }
 
     // Examina a assinatura textual do empacotador. Nunca inicia o instalador no computador de preparação.
@@ -126,8 +130,10 @@ public static partial class Provision
         ct.ThrowIfCancellationRequested();
         path = RequireLocal(path, importing);
         string name = Path.GetFileName(path);
+        using var parent = MediaPathLease.Parent(path);
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
+        MediaPathLease.VerifyHandle(file.SafeFileHandle, path);
         if (file.Length == 0) return null;
         byte[] header = [];
         if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
@@ -169,9 +175,34 @@ public static partial class Provision
         return !quoted;
     }
 
+    private static int TimeoutMinutes(SetupOptions options)
+    {
+        string value = options.InstallerTimeoutMinutes;
+        if (value.Length == 0) return 60;
+        if (value.Length <= 3 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int minutes)
+            && minutes is >= 1 and <= 360) return minutes;
+        throw new ArgumentException("O prazo de cada item deve ficar entre 1 e 360 minutos. Deixe em branco para usar 60.");
+    }
+
+    private static void ValidateInstallerFlags(string name, string flags, bool msi, bool setupComplete)
+    {
+        // Trata também uma chave inteira entre aspas. Os argumentos originais são preservados na fila.
+        var tokens = flags.Replace("\"", "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool ContainsSwitch(string pattern) => tokens.Any(token => Regex.IsMatch(token, pattern,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+        if (ContainsSwitch(@"\A(?:/|--?)(?:help|h|\?|forcerestart|promptrestart)\z") ||
+            setupComplete && (tokens.Length == 0 ||
+                ContainsSwitch(@"\A(?:/|--?)(?:interactive|passive|qb[!+\-]*|qr|qf\+?|showui|ui)\z")))
+            throw new ArgumentException($"Revise os argumentos de {name}. A fila exige instalação sem ajuda ou reinício e o SetupComplete exige modo silencioso.");
+        if (msi && (ContainsSwitch(@"\A[/-](?:i|x|a|j[mu]?|package|uninstall|update|repair)\z") ||
+            setupComplete && !ContainsSwitch(@"\A[/-](?:q|qn|quiet)\z")))
+            throw new ArgumentException($"Use apenas opções adicionais para {name}. O WinForge já fornece o MSI e o SetupComplete exige /qn ou /quiet.");
+    }
+
     public static void Validate(SetupOptions o, IReadOnlyList<Software> apps, IReadOnlyList<string> commands)
     {
         ValidateSetup(o);
+        _ = TimeoutMinutes(o);
         if (commands.Any(c => c is not (Definitions.HibernateCommand or Definitions.PerformanceCommand)))
             throw new ArgumentException("A fila contém um comando de energia fora do catálogo.");
         foreach (var app in apps)
@@ -195,10 +226,9 @@ public static partial class Provision
                 throw new ArgumentException($"Argumentos inválidos em {app.Name}. Remova operadores de shell, variáveis, quebras de linha e aspas sem par.");
             if (app.Source.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) && (o.SetupComplete || app.Arguments.Length > 0))
                 throw new ArgumentException("Use o primeiro logon e deixe os argumentos vazios para MSIX.");
-            if (o.SetupComplete && (known != null || app.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                app.Source.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) &&
-                app.Arguments.All(c => c is ' ' or '"'))
-                throw new ArgumentException($"Informe argumentos silenciosos para {app.Name} antes de usar SetupComplete.");
+            bool msi = app.Source.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
+            if (known != null || msi || app.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                ValidateInstallerFlags(app.Name, app.Arguments, msi, o.SetupComplete);
         }
     }
 }

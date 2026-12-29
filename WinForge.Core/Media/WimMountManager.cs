@@ -9,9 +9,10 @@ internal sealed record MountRecord(string Image, int Index, string Mount);
 /// Uma montagem por área de trabalho. O bloqueio de .winforge fica fora da árvore montada.
 /// O diário sobrevive ao processo, inclusive quando o DISM falha antes de devolver o controle.
 /// </summary>
-internal sealed class WimMountManager(MountCommand run, Action<string> log)
+internal sealed class WimMountManager(MountCommand run, Action<string> log, Func<ValueTask>? releaseServers = null)
 {
     internal const string JournalName = "active_mounts.json";
+    internal const int JournalLimit = 524288;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private readonly OrphanCleanupService cleanup = new(run, log);
 
@@ -57,17 +58,35 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         }
     }
 
+    internal static bool IsMountName(string name) => name.Length is 14 or 38 &&
+        name.StartsWith("mount-", StringComparison.OrdinalIgnoreCase) && name[6..].All(char.IsAsciiHexDigit);
+
     internal static void ValidateMount(string workspace, string mount)
     {
-        string name = Path.GetFileName(mount);
-        if (!Paths.Equals(Path.GetDirectoryName(mount), workspace) ||
-            !name.StartsWith("mount-", StringComparison.OrdinalIgnoreCase) ||
-            name.Length is not (14 or 38) || !name[6..].All(char.IsAsciiHexDigit))
-            throw new InvalidDataException("O caminho de montagem não pertence à sessão. " + mount);
+        ValidateMountName(workspace, mount);
         RequirePlainPath(mount);
     }
 
+    private static void ValidateMountName(string workspace, string mount)
+    {
+        if (!Paths.Equals(Path.GetDirectoryName(mount), workspace) || !IsMountName(Path.GetFileName(mount)))
+            throw new InvalidDataException("O caminho de montagem não pertence à sessão. " + mount);
+    }
+
     internal static void Validate(string workspace, MountRecord record)
+    {
+        string[] parts = ValidateJournalNames(workspace, record);
+        RequirePlainPath(record.Mount);
+        string current = workspace;
+        foreach (string part in parts)
+        {
+            current = Path.Combine(current, part);
+            RequirePlainPath(current);
+        }
+    }
+
+    // O diagnóstico lê os identificadores, sem abrir os caminhos mencionados pelo diário.
+    private static string[] ValidateJournalNames(string workspace, MountRecord record)
     {
         static bool Canonical(string? path) => !string.IsNullOrWhiteSpace(path) &&
             Path.IsPathFullyQualified(path) && Paths.Equals(path, Path.GetFullPath(path));
@@ -76,18 +95,17 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
             !MediaEngine.IsInside(workspace, record.Image) ||
             Path.GetExtension(record.Image).ToLowerInvariant() is not (".wim" or ".esd"))
             throw new InvalidDataException("Caminho de imagem, pasta ou índice inválido no diário de montagem.");
-        ValidateMount(workspace, record.Mount);
+        ValidateMountName(workspace, record.Mount);
         string relative = Path.GetRelativePath(workspace, record.Image);
         if (relative.StartsWith("mount-", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("A imagem não pode estar em uma pasta de montagem.");
-        string current = workspace;
-        foreach (string part in relative.Split(Path.DirectorySeparatorChar))
+        string[] parts = relative.Split(Path.DirectorySeparatorChar);
+        foreach (string part in parts)
         {
             if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.EndsWith('.') || part.EndsWith(' '))
                 throw new InvalidDataException("Nome inválido no caminho da imagem.");
-            current = Path.Combine(current, part);
-            RequirePlainPath(current);
         }
+        return parts;
     }
 
     internal static void EnsureUnloaded(string workspace)
@@ -114,18 +132,43 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         finally { File.Delete(temporary); }
     }
 
-    private static async Task<MountRecord> ReadAsync(string workspace, string path, CancellationToken ct)
+    private static FileStream OpenJournal(string path)
     {
         if (!Paths.Equals(Path.GetFileName(path), JournalName) &&
             !Guid.TryParseExact(Path.GetFileNameWithoutExtension(path)[4..], "N", out _))
             throw new InvalidDataException("Nome inválido para um diário legado. " + path);
         RequirePlainPath(path);
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 4096, true);
-        if (stream.Length is 0 or > 524288) throw new InvalidDataException("Tamanho inválido do diário. " + path);
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 4096, true);
+    }
+
+    private static byte[] JournalBuffer(FileStream stream)
+    {
+        long length = stream.Length;
+        if (length is 0 or > JournalLimit) throw new InvalidDataException("Tamanho inválido do diário. " + stream.Name);
+        return new byte[length];
+    }
+
+    private static MountRecord ParseJournal(string workspace, string path, byte[] data)
+    {
+        var record = DecodeJournal(path, data);
+        Validate(workspace, record);
+        return record;
+    }
+
+    internal static MountRecord ReadDiagnosticRecord(string workspace, ResidueEntry journal)
+    {
+        var record = DecodeJournal(journal.Path, journal.ReadBounded(JournalLimit));
+        ValidateJournalNames(workspace, record);
+        return record;
+    }
+
+    private static MountRecord DecodeJournal(string path, byte[] data)
+    {
         MountRecord record;
         try
         {
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+            using var input = new MemoryStream(data, writable: false);
+            using var document = JsonDocument.Parse(input);
             var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 document.RootElement.EnumerateObject().Any(property => !fields.Add(property.Name)))
@@ -134,8 +177,27 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
                 ?? throw new InvalidDataException("Diário de montagem vazio. " + path);
         }
         catch (JsonException e) { throw new InvalidDataException("Diário de montagem corrompido. " + path, e); }
-        Validate(workspace, record);
         return record;
+    }
+
+    private static async Task<MountRecord> ReadAsync(string workspace, string path, CancellationToken ct)
+    {
+        await using var stream = OpenJournal(path);
+        var data = JournalBuffer(stream);
+        await stream.ReadExactlyAsync(data, ct).ConfigureAwait(false);
+        return ParseJournal(workspace, path, data);
+    }
+
+    // Cada tentativa de alteração, inclusive após uma espera por compartilhamento,
+    // precisa de nova prova de titularidade. O arquivo é pequeno e de tamanho limitado.
+    internal static void RequireCurrent(string workspace, string path, MountRecord expected)
+    {
+        using var stream = OpenJournal(path);
+        var data = JournalBuffer(stream);
+        stream.ReadExactly(data);
+        if (ParseJournal(workspace, path, data) != expected)
+            throw new InvalidDataException("O diário mudou durante a operação. A pasta foi preservada.");
+        EnsureUnloaded(workspace);
     }
 
     internal async Task MountAsync(MountRecord record, bool commit, Func<string, CancellationToken, Task> work, CancellationToken ct)
@@ -156,8 +218,9 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
             catch (Exception e) { throw new AggregateException("Não foi possível reservar a montagem.", primary, e); }
             throw;
         }
-        try
+        await RunJournalAsync(workspace, path, record, async () =>
         {
+            RequireCurrent(workspace, path, record);
             ct.ThrowIfCancellationRequested();
             // O DISM materializa subpastas sob demanda. A inspeção não pode editar a origem.
             string[] mountFlags = commit ? ["/Optimize", "/CheckIntegrity"] : ["/Optimize", "/ReadOnly", "/CheckIntegrity"];
@@ -165,32 +228,70 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
                 "/ImageFile:" + record.Image, "/Index:" + record.Index, "/MountDir:" + record.Mount, .. mountFlags])
                 .ConfigureAwait(false);
             await cleanup.RequireReadyAsync(workspace, record, ct).ConfigureAwait(false);
+            RequireCurrent(workspace, path, record);
+            ct.ThrowIfCancellationRequested();
             await work(record.Mount, ct).ConfigureAwait(false);
             await cleanup.RequireReadyAsync(workspace, record, ct).ConfigureAwait(false);
             string[] args = commit ? ["/Commit", "/CheckIntegrity"] : ["/Discard"];
-            await run(commit ? "Salvar e desmontar" : "Desmontar sem salvar", ct,
+            RequireCurrent(workspace, path, record);
+            ct.ThrowIfCancellationRequested();
+            // Após esta fronteira valem os prazos do executor DISM. Interromper a
+            // desmontagem pode deixar a imagem indisponível ou o commit incerto.
+            await run(commit ? "Salvar e desmontar" : "Desmontar sem salvar", CancellationToken.None,
                 ["/Unmount-Image", "/MountDir:" + record.Mount, ..args]).ConfigureAwait(false);
             await cleanup.ConfirmAbsentAsync(record).ConfigureAwait(false);
+            log(commit ? "Alterações salvas na cópia de trabalho e desmontagem confirmada."
+                       : "Descarte da montagem confirmado.");
+        }, recoverOnFailure: true).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+    }
+
+    // Tanto o caminho normal quanto a recuperação mantêm o lock da sessão e o
+    // diário até que a saída dos auxiliares da montagem tenha sido confirmada.
+    private async Task RunJournalAsync(string workspace, string path, MountRecord record,
+        Func<Task> operation, bool recoverOnFailure)
+    {
+        Exception? primary = null;
+        bool absent = false;
+        try
+        {
+            await operation().ConfigureAwait(false);
+            absent = true;
         }
         catch (Exception failure)
         {
+            primary = failure;
+            if (!recoverOnFailure) throw;
             log($"Falha em {record.Mount} • {failure.Message}");
             if (Failure.HasUnconfirmedProcess(failure)) throw;
             try
             {
                 // Uma falha em /Mount-Image também pode deixar uma montagem registrada.
-                await cleanup.RecoverOneAsync(workspace, record, CancellationToken.None).ConfigureAwait(false);
-                await ForgetAsync(workspace, path, record).ConfigureAwait(false);
+                await cleanup.RecoverOneAsync(workspace, record, CancellationToken.None,
+                    allowGlobalCleanup: false, journal: path).ConfigureAwait(false);
+                absent = true;
             }
             catch (Exception release)
             {
                 log($"Recuperação pendente • {release.Message}");
-                throw new AggregateException($"Falha na operação e na liberação de {record.Mount}.", failure, release);
+                primary = new AggregateException($"Falha na operação e na liberação de {record.Mount}.", failure, release);
+                throw primary;
             }
             throw;
         }
-        await ForgetAsync(workspace, path, record).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
+        finally
+        {
+            try
+            {
+                if (releaseServers != null) await releaseServers().ConfigureAwait(false);
+                if (absent) await ForgetAsync(workspace, path, record).ConfigureAwait(false);
+            }
+            catch (Exception release) when (primary != null)
+            {
+                log($"Recuperação pendente • {release.Message}");
+                throw new AggregateException("A operação falhou e a liberação ficou pendente.", primary, release);
+            }
+        }
     }
 
     // A remoção é sempre não recursiva. Uma montagem cancelada pode deixar a árvore
@@ -201,8 +302,7 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         {
             await Failure.RetrySharingAsync(() =>
             {
-                EnsureUnloaded(workspace);
-                Validate(workspace, record);
+                RequireCurrent(workspace, path, record);
                 MediaEngine.DeleteEmptyDirectory(record.Mount);
             }).ConfigureAwait(false);
         }
@@ -213,8 +313,7 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
 
         await Failure.RetrySharingAsync(() =>
         {
-            EnsureUnloaded(workspace);
-            Validate(workspace, record);
+            RequireCurrent(workspace, path, record);
             if (Path.Exists(record.Mount))
                 throw new IOException("A pasta de montagem reapareceu durante a liberação. Diário preservado.");
             File.Delete(path);
@@ -228,17 +327,15 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         // após as tentativas de remover a pasta vazia, inclusive no cancelamento.
         log("Pasta não vazia após a liberação. Conferindo novamente a sessão com o DISM.");
         await cleanup.RequireWorkspaceIdleAsync(workspace, CancellationToken.None).ConfigureAwait(false);
-        EnsureUnloaded(workspace);
-        if (await ReadAsync(workspace, journal, CancellationToken.None).ConfigureAwait(false) != record)
-            throw new InvalidDataException("O diário mudou durante a recuperação. A pasta foi preservada.");
-        EnsureUnloaded(workspace);
-        Validate(workspace, record);
+        RequireCurrent(workspace, journal, record);
         // Uma pasta irmã com nome que não é GUID fica fora da exclusão do projeto.
         // Mover no mesmo volume preserva o conteúdo, sem abrir arquivos, alterar
         // permissões ou seguir pontos de nova análise deixados pelo WIM.
         string parent = Path.GetDirectoryName(workspace)!;
-        RequirePlainPath(parent);
-        RequirePlainPath(workspace);
+        using var ancestors = MediaPathLease.Folder(workspace);
+        using var source = TryIdentifyResidue(parent, record.Mount);
+        if (source is { Directory: false }) throw new IOException("A pasta de montagem foi substituída.");
+        RequireCurrent(workspace, journal, record);
         string isolated = Path.Combine(parent, $"residuos-{Guid.NewGuid():N}");
         try
         {
@@ -249,10 +346,42 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
             throw new IOException($"Não foi possível isolar a pasta residual. Feche os programas que acessam " +
                 $"a pasta e use Limpar agora. O diário foi mantido.\n{record.Mount}", e);
         }
+        // O registro separado não pode vir de dentro da imagem. Se o processo cair
+        // após o movimento, a pasta sem registro fica visível, mas não removível.
+        if (source != null)
+        {
+            try
+            {
+                using var target = new ResidueEntry(isolated);
+                if (!target.Directory || source.Identity != target.Identity)
+                    throw new IOException("A identidade da pasta mudou durante o isolamento.");
+                new ResidueOrigin(Path.GetFileName(isolated), Path.GetFileName(workspace), Path.GetFileName(record.Mount),
+                    DateTimeOffset.UtcNow, source.Identity).Save(isolated);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                log("Não foi possível registrar a procedência do resíduo. Exclusão bloqueada. " + error.Message);
+            }
+        }
         log($"Resíduos da montagem isolados sem apagar arquivos. Origem • {record.Mount}\nDestino • {isolated}");
     }
 
-    internal async Task RecoverAsync(string workspace, CancellationToken ct, bool allowGlobalCleanup = true)
+    private ResidueEntry? TryIdentifyResidue(string parent, string mount)
+    {
+        try
+        {
+            ResidueOrigin.RequireIdentitySupport(parent);
+            return new ResidueEntry(mount, moving: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A ausência de uma identidade segura bloqueia o expurgo, não o isolamento.
+            log("Isolamento sem prova de identidade física. Exclusão bloqueada. " + error.Message);
+            return null;
+        }
+    }
+
+    internal async Task RecoverAsync(string workspace, CancellationToken ct, bool allowGlobalCleanup = false)
     {
         ct.ThrowIfCancellationRequested();
         using var lease = Acquire(workspace);
@@ -262,8 +391,9 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         {
             ct.ThrowIfCancellationRequested();
             var record = await ReadAsync(workspace, path, ct).ConfigureAwait(false);
-            await cleanup.RecoverOneAsync(workspace, record, ct, allowGlobalCleanup).ConfigureAwait(false);
-            await ForgetAsync(workspace, path, record).ConfigureAwait(false);
+            await RunJournalAsync(workspace, path, record,
+                () => cleanup.RecoverOneAsync(workspace, record, ct, allowGlobalCleanup, path),
+                recoverOnFailure: false).ConfigureAwait(false);
         }
 
         // Uma queda entre a reserva da pasta e a publicação do diário deixa só uma pasta vazia.
@@ -279,6 +409,8 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log)
         {
             ct.ThrowIfCancellationRequested();
             EnsureUnloaded(workspace);
+            if (HasPending(workspace))
+                throw new IOException("Surgiu um diário de montagem. A pasta foi preservada.");
             ValidateMount(workspace, mount);
             try { MediaEngine.DeleteEmptyDirectory(mount); }
             catch (IOException ex) when (ex.HResult == unchecked((int)0x80070091))

@@ -1,8 +1,120 @@
 # Relatório de validação do WinForge Studio
 
-## Resultado da compilação e dos testes
+## Estado atual
 
-A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. O VSTest executou **1.113 testes aprovados, nenhuma falha e nenhum teste ignorado** com .NET 10.0.15. A compilação teve zero avisos e erros. O executável autossuficiente inclui o .NET 8. O [relatório de auditoria](AUDITORIA.md) registra a etapa anterior de revisão.
+**29/12/2026 • seleção de boot e ensaios em Hyper-V.** A [matriz](ESTABILIZACAO.md#matriz-atual) mostra o alcance de cada teste. O [roteiro](docs/HOMOLOGACAO.md) descreve as verificações reproduzíveis.
+
+### Automação e publicação local
+
+| Verificação | Resultado |
+| --- | --- |
+| SDK e runtime | SDK 10.0.404, destino net8.0-windows, testes autocontidos x64 no .NET 8.0.34 |
+| Release | 0 avisos, 0 erros. Suíte com 1.380 aprovados, 0 falhas e 0 ignorados. A publicação repetiu a suíte com o mesmo resultado. |
+| WinForge.Studio.exe | 72.302.632 bytes, SHA-256 `BDE81691182F245C0EC5E33D6080FA2C3EFF8A6E72A9D2F8FE8931DD2DF3A520` |
+| SHA256SUMS.txt e WinForge.Studio.exe.sha256 | SHA-256 de cada arquivo de soma `67BD7CB0515DEE926F7DE4172F2E8BD7B53F91EAE4793F70C52ED08F8438305C` |
+
+**Windows sem elevação.** O HandleCheck mediu 265 handles depois de aquecer, 269 após 50 comandos, 270 após mais 200 e 270 após mais 500. A contagem estabilizou no último bloco. Isso não mede os handles do DISM dentro da VM.
+
+**Evidências locais.** Em `artifacts\iso-lab-1798486279164`, consulte `RELATORIO.md`, `build-boot2.log`, `test-boot2.log`, `release-boot.log`, `ramp-boot.log` e `publicacao-confirmada.log`. A pasta de evidências e o backup anterior-D789 são locais e ignorados pelo Git.
+
+### Windows real em laboratório
+
+A mídia pt-BR x64 26300.9457 fornecida para teste tinha seis edições. Pro estava no índice 4 e Home no 1. O DISM indicava `WIM Bootable : No` para os dois índices de boot.wim, mas o cabeçalho MSWIM apontava o índice 2. A correção em `BootImage.cs`, `DismFormat.cs` e `StudioSession.cs` valida esse índice antes e depois do commit. `SetupCompatibilityTests.cs` cobre o caso real e entradas inconsistentes.
+
+- A recuperação de montagens reais foi repetida com a preferência ligada e desligada. Uma interrupção forçada reproduziu Needs Remount. As conferências finais não encontraram montagens nem diários pendentes. A seleção de outra pasta NTFS retornou 0x80070001 na consulta Cloud Files. Usou-se a pasta padrão dentro da VM. Dois resíduos com ponto de nova análise ficaram bloqueados.
+- O motor gerou UDF por IMAPI2. A Pro foi exportada para o índice 1 e a Home para o 2. A comparação das 48 identidades da Home conferiu o inventário, sem instalar essa edição. Os dois segmentos SWM foram aplicados com DISM e verificação de integridade.
+- A Pro sem rede inicializou com Secure Boot, conta local, pt-BR e ABNT2. O WinRE instalado no disco iniciou sem DVD. O plano automático criou EFI de 300 MiB, MSR de 16 MiB, Windows na terceira partição e recuperação de 1.536 MiB na quarta. Foram conferidos o tipo e os atributos GPT. O script de controle e o MSI retornaram zero no primeiro logon. A retomada do script de aplicativos e o primeiro acesso de um segundo usuário comum funcionaram.
+- A Pro com rede iniciou pela mídia SWM sem prompt e aceitou a conta local. O Windows Setup criou uma partição de recuperação de 902 MiB em modo manual. O WinRE ficou ativo. SetupComplete instalou o PowerShell 7.6.11. A Microsoft Store instalou o Diário Microsoft, preservado após reiniciar.
+- As políticas do OneDrive persistiram após reiniciar. As sete famílias estavam ausentes na origem. O resultado comprova ausência nos cenários observados e remoção do instalador protegido em System32. A oferta de backup da conta Microsoft em Configurações e a publicidade interna da Store ainda apareceram.
+- A mídia manual iniciou o Windows Setup em português em BIOS legado e em UEFI com Secure Boot. Foram duas instalações completas em UEFI. O ensaio em BIOS terminou na seleção de idioma.
+
+**Pendente.** Não havia Oscdimg na VM. Também faltam pendrive FAT32 físico, conversão de ESD, teste de remoção de uma família já instalada, exclusão de resíduo WinSxS elegível, drivers e atualizações do usuário, outras builds e execução remota da CI. As instalações testaram o motor com um perfil de laboratório. Não houve avaliação completa dos controles WPF nem validação no Windows SIM.
+
+## Histórico dos lotes 5 a 7 • antes dos testes em VM
+
+**Lotes 5 a 7 • 28/12/2026.** Publicação local win-x64. A [matriz](ESTABILIZACAO.md#matriz-atual) e o [inventário de mudanças](docs/REVISAO-5-7.md) delimitam o que foi conferido. Naquele checkpoint, o laboratório aguardava autorização.
+
+| Identidade | Evidência desta revisão |
+| --- | --- |
+| SDK | 10.0.404. Alvo net8.0-windows. Microsoft.NETCore.App e Microsoft.WindowsDesktop.App 8.0.34 autocontidos no testhost x64. |
+| `dotnet build -c Release` | 0 avisos, 0 erros. |
+| `dotnet test -c Release` | 1.379 aprovados, 0 falhas, 0 ignorados. RuntimeIdentifier=win-x64 e SelfContained=true no ambiente do teste. Sem roll-forward para .NET 10. |
+| `.\build.ps1 -Configuration Release` | 1.379 aprovados de novo, HandleCheck curto de 266 para 266 após GC, 168 arquivos conferidos por hash na cópia de publicação, exceto documentação Markdown. |
+| `artifacts\win-x64\WinForge.Studio.exe` | 72.301.952 bytes. SHA-256 `D7892598E22E20293FC9BAFC2E3ADAE36EAF77E10A948D185CF75DB3A84D3B28` |
+| `SHA256SUMS.txt` e `WinForge.Studio.exe.sha256` | Os dois contêm o hash do executável e seu nome. SHA-256 de cada arquivo de soma `B91242A6BE013D137A3C32BA99E9611A5CCD7742909AE64DE667164452DE2A38` |
+
+As saídas literais estão em `artifacts\operacao-5a7-1798448595831\evidencias.txt` nesta cópia de trabalho. O diretório é ignorado pelo Git. Inclui os logs individuais da compilação, testes, quatro rampas e script de publicação. O relatório da publicação está em `tests\L7-4-publicacao.trx` dentro desse diretório. O executável anterior foi preservado em `anterior-A29EE57D`.
+
+### A · Automação e simulações
+
+Os resultados em cada checkpoint abaixo são de suítes completas. Não somar execuções repetidas. Testes menores de diagnóstico detectaram uma divergência na validação das ACLs, a seleção indevida de cultura do recurso de código C# e uma expectativa de conservar o código de uma linha sensível. As verificações completas foram repetidas após as correções.
+
+| Checkpoint | Testes aprovados em Release |
+| --- | --- |
+| 5.1 a 5.5 | 1.293 · 1.325 · 1.335 · 1.337 · 1.339 |
+| 6.1 a 6.3 | 1.356 · 1.359 · 1.368 |
+| 7.1 a 7.4 | 1.371 · 1.371 · 1.377 · 1.379 |
+
+As simulações cobrem inventários e estados do DISM, falhas de descarga, retomada com substitutos de Appx, conteúdo de respostas HTTP, falha COM induzida e ações da interface. Os testes de XML verificam o contrato gerado pelo WinForge. Não houve validação pelo Windows SIM. `.\Test-CatalogHost.ps1 -SomenteCatalogo` conferiu 261 identificadores únicos, com 96 Appx, 28 capabilities, 22 recursos opcionais, 6 pacotes, 2 ações de energia, 81 fichas de Registro e 26 serviços. Há 111 comparações locais possíveis em 100 fichas. O modo de consulta do sistema instalado não foi executado.
+
+### B · Windows real sem elevação e arquivos sintéticos
+
+- Em E: com ReFS, a árvore de teste com **250.256 entradas** levou 80,4 s incluindo criação, leitura, verificação e exclusão dos arquivos temporários. O processo tinha 411 handles antes da inspeção e 477 na segunda consulta simulada. A árvore utilizava arquivos vazios e não reproduzia as ACLs ou os hardlinks do WinSxS instalado.
+- O IMAPI2 gerou UDF 1.02 de **8.594.194.432 bytes** com carga sintética de 8.590.034.595 bytes. O verificador conferiu o conteúdo, e a releitura da imagem confirmou `6F815D15BE17CFF7CBAFAFFF4342F7328AD8AFFEB4BC822B6D2340D30710F05E`. As duas verificações de escala foram repetições de testes existentes, registradas em `tests\L7-4-escala.trx`. Os arquivos de boot eram sintéticos.
+- O Windows PowerShell executou as rotinas de coordenação e o ensaio de prazo excedido com processos inofensivos. O teste verificou o encerramento de um descendente mesmo se o pai saísse antes. O arquivo ZIP foi gerado e reaberto com registros de teste, inclusive com fonte bloqueada.
+- `WinForge.HandleCheck --ramp` usou três processos independentes no lote 7.2 e um quarto com a compilação de publicação. Cada processo executou 50 comandos de aquecimento e mais 750. Não houve crescimento líquido no último bloco. O resultado mede o processo inteiro e não garante ausência de vazamentos durante manutenção DISM.
+
+| Execução | Aquecimento | +50 após GC | +200 após GC | +500 após GC | Delta final do último bloco |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 267 | 270 | 272 | 272 | 0 |
+| 2 | 260 | 262 | 263 | 263 | 0 |
+| 3 | 261 | 265 | 266 | 266 | 0 |
+| 4 · publicação | 261 | 262 | 263 | 263 | 0 |
+
+### C · Pendências daquele checkpoint
+
+Permaneciam sem execução naquele checkpoint o UAC, a reserva NTFS administrativa, a operação em WIM real, o commit e a recuperação do DISM, o efeito das políticas e dos aplicativos por edição, os downloads externos, a divisão SWM real, o Oscdimg, o boot, o OOBE com e sem rede, a ativação de WinRE e a publicação remota. Validar em VM antes de considerar uso físico. Nenhum resultado histórico abaixo foi contado como confirmação para esta versão.
+
+## Ensaio opcional de mídia grande
+
+O teste de streaming usa cerca de 8 MiB de conteúdo sintético por padrão. Para exercitar o IMAPI2 com mais de 8 GiB, use uma sessão sem elevação em Windows x64 com pelo menos 30 GiB livres na unidade temporária. O ensaio cria arquivos descartáveis, confere o hash do conteúdo da UDF e recalcula o hash da ISO. Não instala o Windows nem invoca DISM. Os arquivos de boot sintéticos não inicializam uma VM.
+
+```powershell
+$anterior = $env:WINFORGE_TEST_LARGE_ISO
+try {
+    $env:WINFORGE_TEST_LARGE_ISO = '1'
+    dotnet test WinForge.Tests\WinForge.Tests.csproj -c Release -r win-x64 -p:SelfContained=true --filter 'FullyQualifiedName~StreamsUnalignedInstallAcrossBoundariesAndChecksBothDigests' --logger 'console;verbosity=detailed'
+    if ($LASTEXITCODE) { throw 'Falha no ensaio de mídia grande.' }
+} finally {
+    $env:WINFORGE_TEST_LARGE_ISO = $anterior
+}
+```
+
+## Roteiro de regressão para a versão atual
+
+Registre cada caso como aprovado, reprovado ou pendente. Use dados de laboratório e reserve uma VM descartável para os testes de instalação. Consulte o [guia de uso](GUIA.md) para os controles e limites.
+
+| Fluxo | O que conferir | Evidência a guardar |
+| --- | --- | --- |
+| Perfil portátil | Abra um JSON sem mídia, com Appx, recursos e famílias de primeiro acesso. Verifique se a revisão aparece sem extração nem montagem. Repita com instalador ausente e com cópia de conteúdo alterado. | Pedidos **Do JSON** preservados, aviso de ausência na importação e bloqueio de hash divergente na geração. |
+| Inventário | Retorne a uma edição da mesma ISO e force **Atualizar apps**. Troque de mídia e simule resposta Appx parcial. | Cache só da sessão da ISO, leitura atualizada e remoção impedida se o DISM não confirmar o lote. |
+| Identidades e OneDrive | Compare o ajuste legado com o plano completo. Inclua no inventário um homônimo com outro publicador e componentes protegidos CBS e Core. | Uma ou três ações conforme a escolha. Registre as famílias preservadas, o provisionamento final e o log por conta. |
+| Inspetor e Registro | Compare edição e revisão acima e abaixo de um requisito do catálogo. Em **Conferir plano**, compare valor ausente, DWORD e serviço sem `Start` válido. | Aviso de suporte, valor anterior, escrita proposta e bloqueio do serviço inválido ao aplicar. |
+| Setup e integrações | Confira índice de boot, arquitetura, idioma das edições mantidas, ordem de MSU e CAB e destino dos INF. Teste o OOBE com e sem rede. | XML com credenciais ocultadas na cópia de revisão, avisos por edição e resultado observado na VM. |
+| Fila | Teste separadamente primeiro logon e `SetupComplete.cmd`, código 3010, falha, prazo esgotado e limpeza opcional. | `%SystemRoot%\Temp\WinForge_Setup.log` ou `WinForge_Setup-<identificador>.log`. Confira a ordem, os itens pulados e a preservação das cópias alteradas. |
+| Mídia | Compare IMAPI2 e Oscdimg quando instalado. Para FAT32, teste um WIM que caiba e outro acima do limite, com ESD desmarcado. | Rótulo, gravador efetivo, sequência SWM, verificação de UDF e El Torito, SHA-256, índices e `<saída>.report.json`. Confirme o boot separadamente. |
+| Cancelamento e recuperação | Simule interrupção antes e durante a desmontagem, diário divergente, `Needs Remount` e pasta não vazia. | Log da liberação ou da pendência, preservação de resíduos sem prova de titularidade e ausência de limpeza global automática. |
+| Resíduos | Compare uma pasta isolada identificada com outra sem registro de origem. Simule alteração da pasta entre a listagem e a confirmação. | Tamanho e motivo de bloqueio, preservação da pasta sem procedência e nova verificação do DISM antes de qualquer exclusão confirmada. |
+
+`Scheduled` no relatório da mídia indica uma etapa preparada para o destino. Para conferir o resultado da instalação, compare os logs do destino e o [inventário da conta](GUIA.md#conferir-o-windows-instalado) com o plano. `RemovalVerified` registra a remoção Appx confirmada no inventário offline.
+
+## Arquivo histórico
+
+Os registros a seguir pertencem às respectivas versões anteriores. A [auditoria da fase 1](AUDITORIA-FASE-1.md) corresponde à referência `9f30c72`.
+
+### Resultado histórico da compilação e dos testes
+
+Na referência anterior, a solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e alvo `net8.0-windows`. O VSTest executou **1.113 testes aprovados, nenhuma falha e nenhum teste ignorado** com .NET 10.0.15. A compilação teve zero avisos e erros. O executável autossuficiente inclui o .NET 8. O [relatório de auditoria](AUDITORIA.md) registra a etapa anterior de revisão.
 
 | Conjunto | Testes | Escopo |
 | --- | ---: | --- |
@@ -37,17 +149,21 @@ A solução foi compilada em Release para Windows x64 com SDK .NET 10.0.404 e al
 | UiRecoveryTests | 6 | Comandos WPF, cancelamento, fechamento, histórico limitado, persistência do log, falha de gravação e ocultação de senha |
 | WindowsIsoTests | 10 | Geração nativa, conteúdo em caminhos longos, boot BIOS e UEFI, carregador sem confirmação, hash, cancelamento e critérios de inspeção de WIM |
 
-Para reproduzir a execução, use `.\build.ps1` na pasta da solução. O resultado detalhado fica em `artifacts\tests\WinForge.trx`. O VSTest pode informar que usou uma pasta temporária para seus arquivos auxiliares. O relatório TRX é gravado no caminho indicado pelo script.
+Para executar a suíte da revisão em uso, consulte [Compilar e testar](README.md#compilar-e-testar). A quantidade de casos pode variar por revisão. Confira o resultado da execução correspondente em `artifacts\tests\WinForge.trx`.
 
 Os testes de remoção usam arquivos temporários. O teste de preservação do arquivo compartilhado cria dois nomes para o mesmo arquivo em NTFS. Ambientes isolados que proíbem hardlinks podem recusar essa criação. O ensaio no Windows preservou o conteúdo e o atributo de somente leitura do segundo nome.
 
-## Importação rápida de perfis Appx
+### Histórico de desempenho e interface
+
+As medições a seguir antecedem a revisão do fluxo de perfis. A importação atual permite revisar o JSON sem escolher ou montar uma mídia. A abertura da imagem e a leitura do inventário são operações separadas.
+
+#### Importação rápida de perfis Appx
 
 Uma sessão anterior de Windows 11 Pro x64 registrou 20 ms até a leitura do perfil, 144,46 s de montagem, 4,45 s de consulta de aplicativos e 113,95 s de desmontagem. O processo chegou a 94% e permaneceu 127,47 s sem atualizar esse percentual. O tempo total de importação registrado foi de 263,3 s.
 
-O novo fluxo foi medido em WPF com um perfil local de 26 ajustes e 11 remoções Appx, usando uma sessão simulada com os metadados de uma mídia já aberta. O teste falharia se o aplicativo solicitasse uma montagem de inspeção. Até a revisão das 37 alterações, a primeira importação levou 79,1 ms e a mediana das seis repetições foi de aproximadamente 25 ms. A medição exclui abertura da ISO, interação humana e geração. A conferência final pelo DISM na montagem de trabalho continua obrigatória. Esta validação não gerou uma ISO real.
+O fluxo da época foi medido em WPF com um perfil local de 26 ajustes e 11 remoções Appx, usando uma sessão simulada com os metadados de uma mídia já aberta. O teste falharia se o aplicativo solicitasse uma montagem de inspeção. Até a revisão das 37 alterações, a primeira importação levou 79,1 ms e a mediana das seis repetições foi de aproximadamente 25 ms. A medição exclui abertura da ISO, interação humana e geração. A conferência final pelo DISM na montagem de trabalho continua obrigatória. Esta validação não gerou uma ISO real.
 
-## Desempenho com inventário carregado
+#### Desempenho com inventário carregado
 
 Comparamos o estado anterior à revisão com a versão final no mesmo PC, em Release com .NET 8.0.34. A janela WPF foi medida e organizada sem exibição na tela, em 1280 × 800, com uma sessão simulada de 120 aplicativos e 900 recursos. Para cada operação, descartamos uma rodada de aquecimento e registramos a mediana das cinco seguintes com `Stopwatch`. Usamos arquivos temporários em E:.
 
@@ -65,7 +181,7 @@ Na verificação de rolagem, o teste alcançou a última linha e voltou ao cabe�
 
 O inventário já estava disponível. A medição da importação inclui leitura do JSON, conferência na sessão e atualização visual. O ensaio de cópia usa dados artificiais e inclui a remoção do diretório temporário. As durações variam conforme o computador e a carga. Esta rodada não mediu uma montagem real, alteração de uma instalação do Windows ou geração de uma ISO oficial pelo DISM.
 
-## Medição anterior de desempenho da busca
+#### Medição anterior de desempenho da busca
 
 Foram comparados o pacote de fontes anterior e o código revisado em cópias WPF isoladas no mesmo computador, com .NET 8.0.34 e sem imagem carregada. Cada rodada atribuiu 100 consultas a `StudioViewModel.Query` e leu `Results.Count`. A sequência repetiu dez vezes os termos “telemetria”, “onedrive”, “impressora”, “câmera”, “disk”, “Store”, “xbox”, “windows”, “clipchamp” e “recall”. A primeira rodada serviu de aquecimento. A tabela apresenta a mediana das três rodadas seguintes, com tempo medido por `Stopwatch` e alocações por `GC.GetAllocatedBytesForCurrentThread`.
 
@@ -76,7 +192,7 @@ Foram comparados o pacote de fontes anterior e o código revisado em cópias WPF
 
 A medição cobre o processamento da busca após o aquecimento. O tempo de desenho da janela, de importação do JSON e de montagem por DISM fica fora desse ensaio. A igualdade das contagens é uma conferência adicional. Os testes de regressão verificam também a identidade de componentes com nomes repetidos.
 
-## Interface adaptável
+#### Interface adaptável
 
 Na versão anterior, o teste gráfico produziu 308 renderizações WPF com dados de exemplo, em processo isolado e sem abrir a janela de produção. Foram 22 estados em cada uma das 14 áreas de conteúdo, de 634 × 501 a 2560 × 1400 unidades lógicas. A área de conteúdo exclui as bordas e a barra de título da janela. O tamanho mínimo da janela é de 650 × 540.
 
@@ -84,7 +200,7 @@ O teste percorreu as nove seções, a pesquisa, o console, o estado ocupado e as
 
 As renderizações verificam o conteúdo e a disposição dos controles. A interação com janelas nativas, a troca entre monitores com escalas diferentes e o fluxo completo de elevação do executável não foram exercitados nesse teste.
 
-## Recuperação automática
+### Histórico de recuperação automática
 
 Os testes simularam sessões com pendências, falhas de leitura e erros do DISM. O descarte direcionado de uma montagem inválida preservou o diário quando a liberação falhou, sem recorrer à limpeza global na tentativa adicional. O cancelamento durante a espera interrompeu as tentativas. Uma falha ao gravar a imagem continuou visível após a limpeza e a geração só foi chamada uma vez.
 
@@ -92,13 +208,13 @@ O teste de perfil abriu um arquivo JSON temporário com acesso exclusivo, libero
 
 O controle foi renderizado em WPF nos estados ativado e desativado em 634 × 501, 830 × 550, 1024 × 700 e 1400 × 860, sem avisos de associação de dados. A verificação usou uma sessão simulada.
 
-### Pasta não vazia após o cancelamento de uma montagem
+#### Pasta não vazia após o cancelamento de uma montagem
 
 Os testes reproduzem o cancelamento antes de o DISM registrar uma montagem e a recuperação posterior de um diário válido com arquivos residuais. Conferem a preservação dos arquivos, a repetição da limpeza sem nova movimentação e a interrupção se surgir uma hive pendente, se o diário mudar ou se outra montagem passar a usar a imagem.
 
 Também executamos a versão publicada com elevação em uma máquina Windows 11 com falha real `0x80070091`. O log anterior registrou o cancelamento de uma montagem de leitura aos 93%. O WinForge confirmou novamente a ausência de montagens da sessão, isolou a pasta com resíduos e verificou a área antes de liberar a cópia de trabalho. O log confirmou uma sessão recuperada e uma pasta isolada em 2,3 s. A janela permaneceu responsiva. Esse ensaio não incluiu montar novamente a ISO ou gerar uma mídia.
 
-## Aplicativos e perfis JSON
+### Histórico de aplicativos e perfis JSON
 
 A tela [Todos os aplicativos](docs/catalogo-apps.png) abriu com as 96 fichas Appx e exibiu 218 linhas após receber uma edição simulada com 120 pacotes extras e dois itens do Iniciar. Foram verificadas 20 renderizações WPF em .NET 8.0.34. As larguras de 634, 830, 1024 e 1400 unidades lógicas cobriram catálogo, imagem, pesquisa por Adobe, atalhos e relatório do Windows instalado. Nenhuma falha de vínculo foi registrada.
 
@@ -112,19 +228,19 @@ Os testes usaram saídas representativas do DISM, árvores de diretórios tempor
 
 As capturas de [Apps da ISO](docs/aplicativos.png) e [Perfis](docs/perfis.png) mostram a interface WPF renderizada com dados de exemplo. Essas capturas usam um inventário simulado. Para validar em mídia real, confira o inventário antes de marcar aplicativos, salve o perfil, reabra a imagem em outra sessão e compare a revisão das seleções restauradas com a original.
 
-## Cobertura do catálogo
+### Cobertura do catálogo
 
-- **260 fichas** com IDs em kebab-case, títulos distintos, explicações de efeito, benefício e risco, suporte declarado e ação técnica. Os testes rejeitam textos vazios, repetições, frases genéricas conhecidas e marcadores de omissão. Essas regras detectam problemas de preenchimento. A precisão técnica também exige revisão das fontes e validação no ambiente de destino.
-- **62 seguras, 126 moderadas e 72 avançadas**. A classificação informa o impacto potencial. A Microsoft Store, o componente de IA compartilhado e o WebView2 estão entre as identidades protegidas pelo motor.
+- O [catálogo atual](Catalogo.json) contém **261 fichas** com identificadores, descrição, benefício, risco, suporte declarado e ação técnica. A nova política de redirecionamento das pastas do OneDrive tem ficha própria. A presença de metadados não confirma o efeito no Windows instalado.
+- **62 seguras, 127 moderadas e 72 avançadas**. A classificação informa o impacto potencial. A Microsoft Store, o componente de IA compartilhado e o WebView2 estão entre as identidades protegidas pelo motor.
 - **68 referências resolvidas** nos presets. São 12 no Recomendado, 11 no Gamer, 13 no Workstation e 32 no Ultra-Lite. Um mesmo ajuste pode pertencer a vários presets.
-- **Exportação** comparada campo a campo com as definições compiladas. O teste verifica a igualdade do documento JSON inteiro.
-- **Compatibilidade simulada** com as builds 19045, 22631, 26100 e 26200 nas fichas de Recall e WordPad. Os testes cobrem a indicação no inspetor. A interface WPF também foi renderizada fora da tela com dados de exemplo, nas nove páginas, em buscas e em largura reduzida. Veja a [busca de exemplo](docs/recall.png).
+- Para verificar a exportação, compare o documento JSON inteiro com as definições compiladas. Consulte os testes [MetadataTests](WinForge.Tests/MetadataTests.cs) e [CatalogCompatibilityTests](WinForge.Tests/CatalogCompatibilityTests.cs).
+- O inspetor usa os limites conhecidos de versão, revisão e edição. Separe a política do Recall do recurso opcional e confira o limite de versão do Portal de Realidade Misturada tanto no provisionamento quanto no primeiro acesso. [Veja a busca de exemplo](docs/recall.png).
 
-## Histórico de ensaios com o Windows
+### Histórico de ensaios com o Windows
 
-As verificações de mídia, recuperação e geração com Windows real descritas a seguir pertencem a versões anteriores. A revisão atual usou arquivos temporários, processos locais, mídia sintética e simulações de DISM. Não repetiu a geração com uma ISO oficial, o download e a execução dos instaladores ou a inicialização em máquina virtual ou física.
+Os ensaios abaixo pertencem a versões anteriores. As referências a uma versão corrigida ou publicada descrevem a versão usada em cada ensaio.
 
-## Conferência local em modo de leitura
+### Conferência local em modo de leitura
 
 O script opcional [Test-CatalogHost.ps1](Test-CatalogHost.ps1) usa PowerShell 7.4 ou posterior. Ele compara endereços e identidades com dados do Windows em execução. Nenhuma configuração é gravada. O resultado abaixo depende do computador, da edição e da atualização instalada.
 
@@ -143,13 +259,13 @@ $resultados | Where-Object { $_.Encontrado -ne $true } | Format-Table -Wrap
 
 `Encontrado` vale `True` quando houve correspondência, `False` quando não houve e fica vazio quando a leitura do serviço foi negada. A ausência local não invalida uma ficha de outra versão. O script não examina o provisionamento Appx, os recursos opcionais, as preferências pessoais ou a execução de comandos de energia. A conferência de Appx do usuário atual também não pôde ser realizada por restrição de acesso.
 
-## Recuperação em uma montagem real
+### Recuperação em uma montagem real
 
 Em 17 de dezembro de 2026, uma cópia de inspeção de índice 1 permaneceu em `Needs Remount` após tentativas de recuperação. O log do DISM registrou `0x800706BA` nas consultas que seguiam a remontagem. A versão corrigida iniciou o servidor WIM, confirmou a disponibilidade e executou `/Unmount-Image /Discard` apenas para a pasta registrada. O servidor recebeu o pedido, concluiu a desmontagem e encerrou. A recuperação levou cerca de dois minutos. Depois de duas verificações do inventário, a pasta da sessão foi liberada. Não houve commit, limpeza global nem necessidade de reinicialização.
 
 Esse ensaio cobriu a recuperação da cópia temporária de inspeção.
 
-## Ensaios com arquivos temporários no Windows
+### Ensaios com arquivos temporários no Windows
 
 **DISM e Registro offline.** O teste elevado usou uma WIM pequena, hives de laboratório e um arquivo de texto chamado `OneDriveSetup.exe`. A primeira execução reproduziu uma falha ao validar a pasta `Windows` de uma montagem otimizada. A verificação tratava a marca do filtro WIM como se fosse um link externo. Depois da correção, o ensaio passou pela leitura com [`/Optimize /ReadOnly`](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-image-management-command-line-options-s14?view=windows-11), exportação, montagem para escrita, aplicação dos ajustes, descarga das hives, commit e reabertura. A nova leitura confirmou `DisableFileSyncNGSC = 1` e a ausência do instalador fictício. Ao final a montagem foi liberada. As permissões de arquivos de sistema de uma imagem Windows completa podem ser diferentes.
 
@@ -157,7 +273,7 @@ Esse ensaio cobriu a recuperação da cópia temporária de inspeção.
 
 **Desempenho.** Os testes de fluxo verificam quantas inspeções são solicitadas. Um perfil com remoções para a edição Pro pode abrir a ISO e consultar apenas a Pro, sem passar primeiro pela Home. Um perfil só de ajustes dispensa essa consulta. O tempo da primeira leitura ainda depende da mídia, do DISM, do armazenamento e dos filtros de arquivos.
 
-## Verificação com Windows 11 Pro
+### Verificação com Windows 11 Pro
 
 O motor processou uma imagem Windows 11 Pro x64 em português do Brasil da build 26300.9457. O perfil continha 26 ajustes de Registro e 11 remoções de aplicativos provisionados. Essa edição era o índice 4 da mídia de origem. A tentativa inicial havia falhado na exclusão de `Windows\System32\OneDriveSetup.exe` com acesso negado. A versão corrigida removeu o instalador protegido da imagem montada.
 
@@ -167,6 +283,6 @@ A ISO foi gravada sem ADK e reaberta em modo de leitura. A verificação conferi
 
 Na montagem final em modo de leitura, o DISM listou 36 aplicativos provisionados, ante 47 na origem. As 11 identidades solicitadas estavam ausentes. A lista também não continha pacotes com OneDrive no nome. A inspeção confirmou a ausência de `OneDriveSetup.exe` em `Windows\System32` e `Windows\SysWOW64`. Esses resultados descrevem a mídia offline. Instalações posteriores e atualizações do Windows podem modificar o conteúdo.
 
-## O que ainda precisa de homologação
+### O que ainda precisa de homologação
 
-Não houve instalação em máquina virtual ou hardware, validação funcional individual dos 260 itens, medição de FPS ou boot BIOS/UEFI. Antes de distribuir uma ISO, siga o [roteiro do guia](GUIA.md#roteiro-de-homologação-em-vm) para cada edição de Windows 10 e Windows 11 pretendida, incluindo 24H2 e 25H2. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições de versão e dependências.
+Ainda falta homologar a versão atual em mídia oficial, incluindo instalação, BIOS e UEFI, Secure Boot, drivers, aplicativos, atualizações e efeitos individuais das 261 fichas. Não há medições de FPS nesta revisão. Siga o [roteiro em VM](GUIA.md#roteiro-de-homologação-em-vm) para cada edição e revisão de Windows 10 ou 11 pretendida. Consulte as [referências técnicas](WinForge.KnowledgeBase/Referencias.md) para avaliar restrições e dependências.

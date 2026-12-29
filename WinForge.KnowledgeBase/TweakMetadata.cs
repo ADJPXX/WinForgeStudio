@@ -65,6 +65,8 @@ public static partial class Catalog
             "falha|travamento|relatórios de erros|windows error reporting|crash reports|wer"),
         "edge-uninstall" => new("priv-managed-edge-uninstall", "Navegador e nuvem", Both,
             "microsoft edge|navegador|desinstalar|webview2|edge update|uninstall|eea|domínio"),
+        "onedrive-kfm" => new("priv-block-onedrive-folder-move", "Navegador e nuvem", Both,
+            "onedrive|pastas conhecidas|documentos|imagens|área de trabalho|known folder move|desktop|kfm|backup"),
         "onedrive" => new("priv-remove-onedrive", "Navegador e nuvem", Both,
             "onedrive|sincronização|nuvem|remoção profunda|onedrivesetup|file sync|cloud storage"),
         "extensions" => new("ui-show-file-extensions", "Explorador de Arquivos", Both,
@@ -188,7 +190,7 @@ public static partial class Catalog
             "minimal-pins" or "promoted-apps" or "consumer" => Clear(),
             "photo-viewer" or "wu-active" or "wu-defer" or "wu-restart" or "autoplay" or "chat" or "search-box" => Clear(),
             "onedrive" when e.Hive == Hive.User => new("RestoreOriginal"),
-            "onedrive" => Clear(),
+            "onedrive" or "onedrive-kfm" => Clear(),
             "numlock" => Set("0"),
             "mouse" => Set(e.Name switch
             {

@@ -21,7 +21,7 @@ public sealed class MountProcessTests
     // Dois processos comuns simulam o DISM e o servidor da montagem, sem tocar em WIMs.
     // Apenas o auxiliar escreve o PID. O pai só pode sair depois que o leitor recebeu
     // a linha pelo stdout herdado e abriu o handle do auxiliar, evitando corridas de PID.
-    private sealed class Probe : IDisposable
+    internal sealed class Probe : IDisposable
     {
         private readonly string name = "WinForge-Test-" + Guid.NewGuid().ToString("N");
         private readonly EventWaitHandle ready;

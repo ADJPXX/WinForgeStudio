@@ -9,6 +9,25 @@ public sealed class ProfilePerformanceTests : IDisposable
 
     public void Dispose() => root.Delete(true);
 
+    [Fact]
+    public async Task PreviewUsesMetadataOnlyButBuildChecksBytesEvenWhenLengthIsUnchanged()
+    {
+        var file = await CreateInstallerAsync();
+        var profile = new StudioProfile { Apps = [file] };
+        using (var locked = File.Open(file.Source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var preview = profile.PreviewApps(default);
+            Assert.Empty(preview.Warnings);
+            Assert.Equal(file.Sha256, Assert.Single(preview.Apps).Sha256);
+            locked.WriteByte(0x21);
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => profile.ResolveAppsAsync(default));
+        File.Delete(file.Source);
+        var absent = profile.PreviewApps(default);
+        Assert.Empty(absent.Apps);
+        Assert.Contains(file.Source, Assert.Single(absent.Warnings));
+    }
+
     private async Task<AppReference> CreateInstallerAsync()
     {
         var path = Path.Combine(root.FullName, "exemplo.exe");

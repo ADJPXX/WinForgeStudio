@@ -4,7 +4,7 @@ Aplicativo WPF em português para preparar mídias do Windows 10 e 11 em um comp
 
 **[Guia de uso e validação em máquina virtual](GUIA.md)** · [Catálogo JSON](Catalogo.json) · [Referências do catálogo](WinForge.KnowledgeBase/Referencias.md) · [Presets](WinForge.KnowledgeBase/Presets.json) · [Validação](VALIDACAO.md)
 
-**[Relatório de auditoria técnica e testes de resiliência](AUDITORIA.md)** · [Recuperação de sessões](GUIA.md#cancelamento-e-recuperação)
+**[Auditoria inicial](AUDITORIA-FASE-1.md)** · [Histórico de resiliência](AUDITORIA.md) · [Recuperação de sessões](GUIA.md#cancelamento-e-recuperação)
 
 ![Tela inicial do WinForge Studio com o botão Abrir imagem e quatro perfis rápidos](docs/imagem.png)
 
@@ -20,30 +20,30 @@ Para escolher o que remover, confira a origem de cada linha. **Selecionar promo�
 
 Para conferir o que apareceu após instalar o Windows em uma VM, use **Windows instalado → Salvar script**. Execute o [coletor](Export-WinForgeApps.ps1) na VM e use **Abrir relatório** para consultar o arquivo `WinForge.apps.json`. [Veja o passo a passo](GUIA.md#conferir-o-windows-instalado).
 
-O [perfil de exemplo para Windows 11](profiles/Win11-sem-promocoes.json) contém essas seis escolhas. Abrir um perfil substitui as escolhas anteriores. Para manter a configuração atual, use o botão da tela e salve outro JSON. O [guia de aplicativos](GUIA.md#iniciar-e-promoções) detalha os limites por edição e a verificação no primeiro acesso.
+O [perfil original](profiles/Win11-sem-promocoes.json) contém essas seis escolhas. O [perfil de seis aplicativos](profiles/Win11-sem-promocoes-6-apps.json) inclui também TikTok e Netflix, reduz instalações sugeridas e preserva os fixados. Abrir um perfil substitui as escolhas anteriores. Salve seu JSON antes de importar. O [guia de aplicativos](GUIA.md#iniciar-e-promoções) detalha os limites por edição e a verificação no primeiro acesso.
 
 ## Recuperação automática
 
 Em **Imagem**, ative **Recuperação automática** para tentar liberar montagens órfãs e repetir leituras temporariamente bloqueadas. O WinForge também tenta de novo ao encontrar um perfil JSON em uso durante a leitura ou a gravação. A geração da mídia nunca se repete sozinha. A opção começa desativada e fica salva para o usuário deste PC. Consulte os [limites da recuperação](GUIA.md#cancelamento-e-recuperação).
 
-Para fazer uma verificação imediata, use **Imagem → Limpar agora**. O texto abaixo da preferência mostra o resultado. Se sobrarem arquivos após o cancelamento, uma pasta identificada pode ser isolada em `Jobs\residuos-<GUID>` após nova confirmação do DISM. O log mostra o caminho.
+Para fazer uma verificação imediata, use **Imagem → Limpar agora**. O texto abaixo da preferência mostra o resultado. Se sobrarem arquivos após o cancelamento, uma pasta identificada pode ser isolada em `Jobs\residuos-<GUID>` após nova confirmação do DISM. Abra **Imagem → Resíduos** para ver o espaço medido e os bloqueios. A exclusão de uma pasta confirmada é permanente e exige uma ação separada.
 
 ## Reutilizar as configurações ao formatar
 
-Use **Salvar JSON** (**Ctrl+S**) na barra superior. Guarde o arquivo fora do disco que será formatado. Para refazer a mídia, escolha **Abrir JSON** (**Ctrl+O**), selecione a ISO quando solicitado e confira a revisão. A importação exige confirmação quando encontra diferenças entre o perfil e a mídia.
+Use **Salvar JSON** (**Ctrl+S**) e guarde o arquivo fora do disco que será formatado. **Abrir JSON** (**Ctrl+O**) restaura as escolhas para revisão sem abrir, extrair ou montar mídia. Depois, use **Abrir imagem** para escolher a origem. Confira as diferenças de edição e as pendências indicadas como **Do JSON**.
 
-O perfil guarda as escolhas de edições, remoções, ajustes, serviços, instalação, fila de programas, integrações e opções de saída. Guarde também os instaladores, drivers e atualizações locais. O JSON guarda os caminhos deles e os hashes dos instaladores. Senha, autorização de pacotes e confirmação de apagamento ficam de fora. Veja [como restaurar o perfil](GUIA.md#salvar-e-abrir-um-perfil-json).
+O perfil contém referências aos instaladores, drivers, atualizações e fontes locais. Guarde esses arquivos à parte. Se algum faltar, consulte o console e adicione novamente o item antes de salvar outro perfil. Na geração, o WinForge confere o SHA-256 dos instaladores locais. A senha, sua omissão, a autorização de pacotes e a confirmação de apagamento precisam ser revistas a cada importação. Veja [como restaurar o perfil](GUIA.md#salvar-e-abrir-um-perfil-json).
 
 ## Executar
 
-1. Abra `WinForge.Studio.exe` em Windows x64. O executável publicado inclui o runtime do .NET 8 e solicita elevação pelo UAC. Esta compilação local não tem assinatura digital. Confira a origem e o SHA-256 ou compile a partir do código.
-2. A geração de ISO usa o gravador UDF integrado ao Windows. **O Windows ADK é opcional.** O WinForge usa os arquivos de inicialização da mídia e pode recorrer ao `oscdimg.exe` se a API do Windows falhar e o programa já estiver instalado.
-3. Em **Imagem**, abra uma ISO oficial ou um WIM/ESD. A edição principal recebe a manutenção e passa ao índice 1. Edições adicionais marcadas mantêm o conteúdo interno. A escolha de programas e o XML são comuns à ISO.
-4. Em [**Apps da ISO**](docs/catalogo-apps.png), revise as remoções. Se o JSON for compatível com a edição, as remoções Appx aparecem como **Do JSON** sem uma montagem de inspeção. **Conferir apps** antecipa a verificação. Se preferir gerar diretamente, o WinForge confere todos os pacotes na imagem de trabalho antes da primeira remoção. Use **Ler recursos e pacotes** para as outras categorias.
-5. Em **Construir**, revise as opções, escolha um nome de saída novo e acompanhe o console. Para converter formatos sem instalar programas ou automatizar o Setup, use **Exportar WIM** ou **Exportar ESD**. Para criar mídia inicializável, use uma ISO como origem e selecione **Gerar ISO**.
+1. Abra `WinForge.Studio.exe` em Windows x64. O executável publicado inclui o runtime do .NET 8 e solicita elevação pelo UAC. O script de compilação local não assina digitalmente o executável. Confira a origem e o SHA-256 ou compile a partir do código.
+2. Em **Imagem**, abra uma ISO oficial ou um WIM/ESD. A edição principal recebe a manutenção e passa ao índice 1. Edições adicionais marcadas mantêm o conteúdo interno. A escolha de programas e o XML são comuns à ISO.
+3. Em [**Apps da ISO**](docs/catalogo-apps.png), use **Conferir apps** para comparar os pedidos do perfil com o inventário da edição. A geração revalida o lote na cópia de trabalho. Confira o [escopo das ações do OneDrive](GUIA.md#onedrive).
+4. Em **Construir**, o gravador **Automático** usa o IMAPI2 do Windows. O ADK é opcional. O WinForge também permite escolher o Oscdimg instalado pelo ADK, definir o rótulo ou [dividir o WIM para FAT32](GUIA.md#gerar-e-conferir-a-mídia).
+5. Em **Construir**, use **Conferir plano** para examinar os valores anteriores e as mudanças previstas. Essa leitura pode montar o WIM. Com uma ISO de origem, use **Gerar ISO** para criar a mídia completa. Para uma imagem avulsa, escolha **Exportar WIM** ou **Exportar ESD**. Escolha um nome novo e guarde o SHA-256 e o relatório `<saída>.report.json`.
 6. Teste a saída em uma VM com disco vazio antes do uso em hardware. Guarde a ISO original e o perfil JSON para conseguir reproduzir o processo.
 
-**Diagnóstico** — Use **Abrir logs** na barra lateral. Cada execução cria um arquivo em `%LOCALAPPDATA%\WinForge\Logs`, com etapas, duração e falhas. Revise os caminhos e nomes de arquivos antes de compartilhá-lo.
+**Diagnóstico** — **Abrir logs** mostra os registros do aplicativo em `%LOCALAPPDATA%\WinForge\Logs`. No Windows de destino, consulte `%SystemRoot%\Temp\WinForge_Setup.log` para a [fila de programas](GUIA.md#programas) e `%LOCALAPPDATA%\WinForge-Apps.log` para a [remoção por conta](GUIA.md#iniciar-e-promoções). Revise os dados antes de compartilhar.
 
 > **Atenção** — o particionamento GPT automático instrui o instalador a apagar o disco escolhido no computador de destino. Ele começa desligado e exige confirmação digitada. A senha da conta local entra em texto legível no XML da mídia. Use uma senha temporária exclusiva e proteja a ISO. A prévia e o JSON não revelam essa senha. Revise todos os instaladores, scripts e argumentos importados.
 
@@ -55,12 +55,17 @@ Em Windows x64, com SDK .NET 8 ou posterior, PowerShell e acesso ao NuGet, abra 
 .\build.ps1
 ```
 
-O script interrompe a publicação diante de falhas. Ele restaura os pacotes, compila os quatro projetos, executa o xUnit e publica um arquivo único autossuficiente. Para personalizar a saída, use `-Configuration Debug` ou `-Output 'D:\WinForge\publicado'`.
+O script restaura os pacotes, compila os cinco projetos e executa o xUnit e o diagnóstico curto do HandleCheck. Se uma etapa falhar, a publicação é interrompida. A saída padrão é um executável autossuficiente para Windows x64. Use `-Configuration Debug` para alterar a configuração ou `-Output 'D:\WinForge\publicado'` para escolher a pasta. Caminhos relativos em `-Output` partem da pasta de onde você chamou o script.
+
+O teste de publicação usa `win-x64` e `SelfContained=true` para carregar o runtime .NET 8 da aplicação mesmo ao compilar com o SDK 10. O diagnóstico curto executa 24 comandos de saída do `cmd.exe`, incluindo o aquecimento. Para medir a evolução dos handles após a compilação, use `dotnet run --project tools\WinForge.HandleCheck -c Release --no-build -- --ramp`. A contagem inclui o runtime e pode variar entre execuções.
+
+Para investigar uma falha, use **Exportar diagnóstico**. O arquivo local inclui eventos filtrados e um resumo das opções sem senhas ou argumentos de instaladores. Revise o conteúdo antes de compartilhá-lo. Consulte o [guia](GUIA.md#consultar-os-logs-depois-de-fechar-o-aplicativo), o [estado da validação](VALIDACAO.md#estado-atual) e a [homologação em laboratório](docs/HOMOLOGACAO.md).
 
 | Artefato padrão | Conteúdo |
 | --- | --- |
 | `artifacts\win-x64\WinForge.Studio.exe` | Aplicação para Windows x64 |
 | `artifacts\win-x64\WinForge.Studio.exe.sha256` | Hash do executável gerado localmente |
+| `artifacts\win-x64\SHA256SUMS.txt` | SHA-256 e nome do executável |
 | `artifacts\tests\WinForge.trx` | Relatório de execução dos testes |
 
 Para verificar o executável gerado na pasta padrão, execute o comando abaixo e compare com o arquivo de soma.
@@ -69,11 +74,11 @@ Para verificar o executável gerado na pasta padrão, execute o comando abaixo e
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\artifacts\win-x64\WinForge.Studio.exe'
 ```
 
-No GitHub Actions, o fluxo manual [Build Release](.github/workflows/release.yml) executa `build.ps1` em modo Release no Windows. A publicação exige que os testes passem e que os arquivos `WinForge.Studio.exe` e `WinForge.Studio.exe.sha256` estejam presentes.
+No GitHub Actions, o fluxo manual [Build Release](.github/workflows/release.yml) instala os SDKs .NET 8 e 10 e executa `build.ps1` em modo Release no Windows. Antes de anexar `WinForge.Studio.exe`, `WinForge.Studio.exe.sha256` e `SHA256SUMS.txt`, ele recalcula o hash do executável e confere os dois arquivos de soma.
 
 ## Base de conhecimento
 
-As **260 fichas** têm identificador estável, categoria, subcategoria, explicações em português, nível de risco, versões previstas, ação técnica e palavras-chave em português e inglês. Para experimentar a busca, digite **recall**. O [exemplo do inspetor](docs/recall.png) distingue a política de capturas, o recurso opcional e o componente de IA compartilhado.
+As **261 fichas** têm identificador estável, categoria, subcategoria, explicações em português, nível de risco, versões previstas, ação técnica e palavras-chave em português e inglês. Para experimentar a busca, digite **recall**. O [exemplo do inspetor](docs/recall.png) distingue a política de capturas, o recurso opcional e o componente de IA compartilhado.
 
 | Área | Fichas |
 | --- | ---: |
@@ -81,12 +86,12 @@ As **260 fichas** têm identificador estável, categoria, subcategoria, explica�
 | Recursos opcionais | 22 |
 | Recursos sob demanda | 28 |
 | Pacotes de manutenção do sistema | 6 |
-| Privacidade e telemetria | 31 |
+| Privacidade e telemetria | 32 |
 | Interface e Explorador | 29 |
 | Desempenho e jogos | 16 |
 | Windows Update | 6 |
 | Serviços | 26 |
-| **Total** | **260** |
+| **Total** | **261** |
 
 O [catálogo JSON](Catalogo.json) é uma exportação legível das definições C# em `WinForge.KnowledgeBase`. O aplicativo usa as definições compiladas. Para alterar uma ficha, edite o código e regenere o JSON usando PowerShell 7.4 ou superior. Depois execute os testes pelo script de compilação. O teste de integridade compara todo o conteúdo exportado com a base compilada.
 
@@ -98,15 +103,13 @@ pwsh -File .\export-catalog.ps1
 ## Organização e decisões técnicas
 
 - **WinForge.Core** serializa o acesso às imagens em `StudioSession`. A API de disco virtual abre a ISO em modo de leitura. `ProcessRunner` executa as ferramentas em Job Objects, com argumentos separados na API e sem shell intermediário. `OfflineRegistrySession` gerencia as hives e `WimMountManager` registra a montagem antes de iniciar o DISM. A recuperação confere os marcadores e o inventário da máquina.
-- **WinForge.KnowledgeBase** reúne 78 ajustes de Registro, duas opções de energia, 26 serviços, 127 fichas de componentes e quatro presets. Itens do inventário sem documentação específica recebem aviso de risco avançado. O inspetor exibe a operação planejada. O valor preexistente de cada chave não é consultado durante a navegação.
+- **WinForge.KnowledgeBase** reúne 81 ajustes de Registro, duas opções de energia, 26 serviços, 152 fichas de componentes e quatro presets. O inspetor mostra a ação prevista e sinaliza restrições de compatibilidade conforme os dados conhecidos da edição.
 - **WinForge.UI** contém as nove telas, o inspetor, os filtros, a fila, a prévia XML com senha mascarada e o console. A fila aceita instaladores locais e dez itens de catálogo. O WinGet ou HTTPS é usado durante a construção apenas nos itens escolhidos. A ordem e as dependências são revisadas pelo operador.
 - **WinForge.Tests** cobre o catálogo, a serialização, os comandos, a interpretação de saídas, regras de segurança, XML, scripts, inventário, verificação do catálogo de boot e modelos de tela. Os testes não precisam montar discos nem alterar o Registro.
 
 ## Limites da entrega
 
-A verificação local incluiu a compilação Release, a publicação x64, os testes automatizados e a renderização fora da tela com .NET 8. Neste ambiente havia SDK e runtime .NET 10. O script permite que o processo dos testes use um runtime posterior quando falta o 8. O executável publicado incorpora o runtime 8.
-
-A [recuperação de uma montagem WIM real](VALIDACAO.md#recuperação-em-uma-montagem-real) foi verificada. Também foi verificada a [geração e releitura de uma ISO do Windows 11 Pro](VALIDACAO.md#verificação-com-windows-11-pro). A homologação completa ainda precisa cobrir instalação da mídia, integração de drivers e atualizações, download e instalação dos programas do catálogo e boot BIOS/UEFI. A compatibilidade de cada política e das opções experimentais de Setup depende da edição e da compilação. Consulte o [roteiro de homologação](GUIA.md#roteiro-de-homologação-em-vm) antes de usar a mídia.
+As medições e os [ensaios com o Windows](VALIDACAO.md#histórico-de-ensaios-com-o-windows) registrados em versões anteriores servem como referência. O [ensaio da Pro 26300.9457](VALIDACAO.md#estado-atual) incluiu duas instalações em Hyper-V, OOBE com e sem rede, programas e WinRE. Repita os testes com sua mídia, seus drivers e suas atualizações. Siga o [roteiro de homologação em VM](GUIA.md#roteiro-de-homologação-em-vm) antes de usar a mídia em hardware.
 
 Veja também as telas de [ajustes](docs/ajustes.png), [instalação](docs/instalacao.png) e [perfis](docs/perfis.png). As capturas mostram a interface WPF renderizada com dados simulados.
 

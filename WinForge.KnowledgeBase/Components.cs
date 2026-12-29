@@ -50,7 +50,7 @@ public static partial class Catalog
         yield return F("NetFx3", ".NET Framework 3.5",
             "Instala os componentes do .NET Framework 3.5, incluindo suporte a aplicações antigas das gerações 2.0 e 3.0.",
             "Habilitar evita pedidos de instalação no primeiro uso de aplicativos de gestão antigos.",
-            "Use a pasta sources\\sxs da mesma versão em imagens do Windows 10, 11 24H2 ou 25H2. Programas que dependem do CLR 2.0 podem falhar ao desativar o recurso.");
+            "Use sources\\sxs da mesma versão. Desativar o recurso pode impedir o uso de programas que exigem o CLR 2.0. A partir da build 28000, use o instalador separado após instalar o Windows.");
         yield return F("NetFx4-AdvSrvs", "Serviços avançados do .NET Framework 4",
             "Reúne componentes opcionais como serviços web e recursos de comunicação do .NET Framework 4.",
             "Ajuda a preparar o sistema para aplicações empresariais e sites que dependem desses serviços.",
@@ -173,7 +173,7 @@ public static partial class Catalog
         yield return C("NetFX3", ".NET Framework 3.5 sob demanda",
             "Disponibiliza bibliotecas usadas por aplicações das versões 2.0 a 3.5 do .NET Framework.",
             "Evita solicitar a instalação durante a primeira execução de programas antigos.",
-            "Exige uma origem compatível. Se a imagem também exibir o recurso NetFx3, escolha uma única forma de manutenção.");
+            "Exige uma origem compatível. Se a imagem também exibir o recurso NetFx3, escolha uma única forma de manutenção. A partir da build 28000, o Windows deixou de oferecer esse recurso sob demanda.");
         yield return C("App.WirelessDisplay.Connect", "Vídeo sem fio",
             "Permite usar o computador como receptor de projeção sem fio em equipamentos compatíveis.",
             "Ajuda em salas de reunião que recebem a tela de outro dispositivo por Miracast.",
@@ -244,6 +244,6 @@ public static partial class Catalog
         yield return P("Microsoft-Windows-NetFx3-OnDemand-Package", "Pacote de manutenção do .NET Framework 3.5",
             "Contém arquivos usados para instalar e manter o .NET Framework 3.5 nessa versão do Windows.",
             "Permite reconhecer a dependência de aplicações mais antigas e manter sua fonte compatível.",
-            "Remover diretamente o pacote pode afetar instalações e reparos. Prefira alterar o recurso NetFx3.");
+            "Remover diretamente o pacote pode afetar instalações e reparos. Prefira alterar o recurso NetFx3. A partir da build 28000, o .NET 3.5 não aceita manutenção offline.");
     }
 }

@@ -8,8 +8,18 @@ using System.Text.RegularExpressions;
 
 namespace WinForge.Core;
 
-public sealed record MediaProgress(string Stage, string Message, double? Percent = null);
-public sealed record Edition(int Index, string Name, string Version, string Architecture, long SizeBytes);
+public sealed record MediaProgress(string Stage, string Message, double? Percent = null)
+{
+    // Dois comandos consecutivos podem compartilhar a etapa, mas não a barra de progresso.
+    public bool ResetPercent { get; init; }
+}
+public sealed record Edition(int Index, string Name, string Version, string Architecture, long SizeBytes)
+{
+    public string EditionId { get; init; } = "";
+    // Lista estável de etiquetas separadas por ';'. Vazia se o DISM não confirmou a lista.
+    public string Languages { get; init; } = "";
+    public bool? WimBootable { get; init; }
+}
 public sealed record Component(string Kind, string Name, string State, bool Locked, string Technical)
 {
     public bool Active => State is "Provisioned" or "Installed" or "Enabled";
@@ -22,10 +32,13 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private static readonly Regex Percentage = new(@"(\d{1,3}(?:[.,]\d+)?)\s*%", RegexOptions.CultureInvariant);
 
-    private void Report(string stage, string message, double? percent = null)
+    private void Report(string stage, string message, double? percent = null) =>
+        Report(new MediaProgress(stage, message, percent));
+
+    private void Report(MediaProgress update)
     {
         // Um observador indisponível durante o fechamento não pode impedir a recuperação.
-        try { progress?.Report(new(stage, message, percent)); }
+        try { progress?.Report(update); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
     }
 
@@ -36,19 +49,107 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
             throw new UnauthorizedAccessException("Abra o WinForge Studio como administrador para trabalhar com imagens offline.");
     }
 
-    public static void CheckSpace(string path, long bytes)
+    public static void CheckSpace(string path, long bytes) => CheckOutputSpace(path, bytes, 0);
+
+    internal static void CheckOutputSpace(string path, long bytes, long largestFile)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(bytes);
-        var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!);
-        long available = drive.AvailableFreeSpace;
+        var drive = new DriveInfo(ValidateMediaPath(path)[..3]);
+        EnsureSpace(drive.Name, drive.DriveFormat, drive.AvailableFreeSpace, bytes, largestFile);
+    }
+
+    internal static void EnsureSpace(string volume, string format, long available, long bytes, long largestFile)
+    {
+        if (largestFile > uint.MaxValue && (Paths.Equals(format, "FAT32") || Paths.Equals(format, "FAT")))
+            throw new IOException($"A estimativa por arquivo ultrapassa o limite de 4 GiB menos 1 byte de {format} em {volume}. " +
+                                  "Escolha um volume NTFS ou exFAT.");
         if (available < bytes)
-            throw new IOException($"Em {drive.Name} há {available / (double)GiB:N1} GiB livres. " +
+            throw new IOException($"Em {volume} há {available / (double)GiB:N1} GiB livres. " +
                                   $"Esta etapa precisa de pelo menos {bytes / (double)GiB:N1} GiB.");
     }
 
+    // A extração original já ocupa espaço. Somar só as novas cópias que coexistem
+    // em cada fase. O temporário da saída é publicado por renomeação no mesmo volume.
+    internal static (long Workspace, long Destination, long File) BuildSpace(bool sameVolume, bool iso,
+        bool serviceInstall, long archive, long media, long bootScratch, long apps, long download)
+    {
+        checked
+        {
+            long work = serviceInstall ? archive : 0;
+            long mount = serviceInstall ? work + Math.Max(4 * GiB, work + GiB) : 0;
+            long staged = work + (iso ? media + archive + apps : 0);
+            long file = iso ? media + archive + apps + 64L * 1024 * 1024 : archive;
+            long output = file + GiB;
+            long peak = Math.Max(media + Math.Max(bootScratch, mount), staged + download);
+            if (iso || serviceInstall) peak = Math.Max(6 * GiB, peak);
+            return sameVolume ? (Math.Max(peak, staged + output), 0, file) : (peak, output, file);
+        }
+    }
+
+    internal Task CheckBuildSpaceAsync(string workspace, ImageSource source, string output,
+        StudioProfile profile, IReadOnlyList<Software> apps, bool serviceInstall, CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            bool iso = Paths.Equals(Path.GetExtension(output), ".iso");
+            long archive = new FileInfo(ExistingFile(source.Install, ".wim", ".esd")).Length;
+            long media = 0, bootScratch = 0, installers = 0, download = 0;
+            checked
+            {
+                foreach (string path in profile.Updates)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    archive += new FileInfo(PackagePath(path, workspace)).Length;
+                }
+                foreach (var driver in profile.Drivers)
+                {
+                    var (_, bytes) = MeasureDrivers(driver.Path, workspace, ct);
+                    if (driver.Install) archive += bytes;
+                    if (driver.Boot) media += bytes;
+                }
+                if (profile.FeatureSource is { } folder && profile.Components.Any(c => c.Enable))
+                    archive += MeasureFeatures(folder, workspace, ct);
+                if (iso)
+                {
+                    foreach (var file in SafeFiles(source.Media!, ct))
+                        if (!SamePath(source.Install, file.FullName)) media += file.Length;
+        if (profile.Setup.Partition || profile.Drivers.Any(d => d.Boot) || Provision.BootEdits(profile.Setup).Length != 0)
+                        bootScratch = Math.Max(4 * GiB, new FileInfo(Path.Combine(source.Media!, @"sources\boot.wim")).Length + GiB);
+                    foreach (var app in apps)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (Provision.Catalog.Any(c => c.Source == app.Source))
+                        {
+                            long reserve = app.Source.StartsWith("winget:", StringComparison.Ordinal)
+                                ? Provision.WingetLimit : Provision.HttpsLimit;
+                            installers += reserve;
+                            download = Math.Max(download, reserve);
+                        }
+                        else installers += new FileInfo(ValidateMediaPath(app.Source)).Length;
+                    }
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            string workRoot = ValidateMediaPath(workspace)[..3], outputRoot = ValidateDestination(output)[..3];
+            var plan = BuildSpace(Paths.Equals(workRoot, outputRoot), iso, serviceInstall, archive, media,
+                bootScratch, installers, download);
+            void Check(string path, long bytes, long file)
+            {
+                if (bytes == 0) return;
+                Report("Espaço", $"Pico adicional estimado em {path[..3]} • {bytes / (double)GiB:N1} GiB. " +
+                    "A compressão e os downloads podem mudar o tamanho final.");
+                CheckOutputSpace(path, bytes, file);
+            }
+            long splitReserve = iso && profile.SplitWim ? checked(archive + GiB) : 0;
+            Check(workspace, checked(plan.Workspace + splitReserve), plan.Destination == 0 ? plan.File : 0);
+            Check(output, plan.Destination, plan.File);
+        }, ct);
+
+    internal static string ValidateMediaPath(string path) => MediaPathLease.Validate(path);
+
     private static string ExistingFile(string path, params string[] extensions)
     {
-        path = Path.GetFullPath(path);
+        path = ValidateMediaPath(path);
         if (!extensions.Contains(Path.GetExtension(path), Paths))
             throw new ArgumentException($"Formato inválido. Use {string.Join(" ou ", extensions)}.", nameof(path));
         if (!File.Exists(path)) throw new FileNotFoundException("Arquivo ausente ou inacessível.", path);
@@ -57,11 +158,9 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
 
     internal static string ValidateDestination(string path)
     {
-        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        string name = Path.GetFileName(path);
-        if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            name.EndsWith('.') || name.EndsWith(' '))
-            throw new ArgumentException("Escolha um nome de destino válido, sem fluxo de dados alternativo.", nameof(path));
+        path = ValidateMediaPath(path);
+        if (Path.GetFileName(path).Length == 0)
+            throw new ArgumentException("Escolha um nome de destino válido.", nameof(path));
         if (Path.Exists(path)) throw new IOException($"O destino já existe. Selecione um caminho novo. {path}");
         return path;
     }
@@ -69,8 +168,24 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
     private static string Vacant(string path)
     {
         path = ValidateDestination(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? throw new ArgumentException("Destino inválido."));
-        return path;
+        using var parent = MediaPathLease.Parent(path, create: true);
+        return ValidateDestination(path);
+    }
+
+    internal static void PublishFile(string temp, string destination)
+    {
+        using var parent = MediaPathLease.Parent(destination);
+        temp = ValidateMediaPath(temp);
+        destination = ValidateDestination(destination);
+        if (!SamePath(Path.GetDirectoryName(temp)!, Path.GetDirectoryName(destination)!))
+            throw new IOException("Publique o arquivo na mesma pasta do temporário verificado.");
+        File.Move(temp, destination);
+    }
+
+    internal static void DeleteTemporaryFile(string temp)
+    {
+        using var parent = MediaPathLease.Parent(temp);
+        File.Delete(ValidateMediaPath(temp));
     }
 
     // Usada somente para comparação, sem substituir o caminho fornecido ao sistema de arquivos.
@@ -94,13 +209,18 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
 
     // Esta porta de entrada é exclusiva para o ciclo de vida das hives temporárias.
     // Alterações DISM passam por métodos tipados, nunca por comandos importados de um perfil.
-    public Task<string> RunAsync(string exe, IEnumerable<string> args, string stage, CancellationToken ct)
+    internal Task<string> RunAsync(string exe, IEnumerable<string> args, string stage, CancellationToken ct)
     {
         var list = args.ToArray();
         if (!Paths.Equals(exe, "reg.exe") || list is not (["load", _, _] or ["unload", _]) ||
             !Regex.IsMatch(list[1], @"\AHKLM\\WinForge_[0-9a-f]{32}\z") ||
             (list.Length == 3 && !Path.IsPathFullyQualified(list[2])))
             throw new ArgumentException("Apenas hives offline temporárias do WinForge são aceitas.");
+        ct.ThrowIfCancellationRequested();
+        if (list.Length == 3 && !_active.Keys.Any(mount =>
+            Enum.GetValues<KnowledgeBase.Hive>().Any(kind =>
+                SamePath(Path.Combine(mount, OfflineRegistry.HiveFile(kind)), list[2]))))
+            throw new InvalidOperationException("A hive solicitada não pertence a uma montagem ativa do WinForge.");
         return ExecuteAsync(Path.Combine(Environment.SystemDirectory, "reg.exe"), list, stage, ct);
     }
 
@@ -146,9 +266,11 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
         return string.Join(Environment.NewLine, lines);
     }
 
-    internal MountProgress? WatchMount(string[] args, string stage, CancellationToken ct, TimeProvider? clock = null) =>
-        progress != null && args is ["/English", "/Mount-Image" or "/Unmount-Image", ..]
-            ? new MountProgress(stage, Report, ct, clock ?? TimeProvider.System) : null;
+    private static bool IsListing(string[] args) =>
+        args.Any(a => a.StartsWith("/Get-", StringComparison.OrdinalIgnoreCase));
+
+    internal MountProgress? WatchDism(string[] args, string stage, CancellationToken ct, TimeProvider? clock = null) =>
+        progress == null ? null : new MountProgress(stage, Report, ct, clock ?? TimeProvider.System, IsListing(args));
 
     private async Task<string> ExecuteAsync(
         string path, string[] args, string stage, CancellationToken ct, string? workingDir = null,
@@ -159,15 +281,15 @@ public sealed partial class MediaEngine(IProgress<MediaProgress>? progress = nul
         string tool = Path.GetFileName(path);
         bool dism = Paths.Equals(tool, "dism.exe");
         bool registry = Paths.Equals(tool, "reg.exe");
-        bool listing = dism && args.Any(a => a.StartsWith("/Get-", StringComparison.OrdinalIgnoreCase));
-        Report(stage, registry ? "reg.exe • Registro offline" : $"{tool} {string.Join(" ", args)}", 0);
-        var monitor = dism ? WatchMount(args, stage, ct) : null;
-        void OnLine(string line, bool errors)
+        bool listing = dism && IsListing(args);
+        string command = registry ? "reg.exe • Registro offline" : $"{tool} {string.Join(" ", args)}";
+        Report(new MediaProgress(stage, command, dism ? null : 0) { ResetPercent = dism });
+        var monitor = dism ? WatchDism(args, stage, ct) : null;
+        void OnLine(string line, bool _)
         {
-            if (registry || string.IsNullOrWhiteSpace(line)) return;
-            double? percent = ReadPercentage(line);
-            if (monitor != null) monitor.Output(line.Trim(), percent);
-            else if (percent.HasValue || errors || !listing) Report(stage, line.Trim(), percent);
+            if (registry || progress == null) return;
+            if (monitor != null) monitor.Output(line);
+            else if (!string.IsNullOrWhiteSpace(line)) Report(stage, line.Trim(), ReadPercentage(line));
         }
 
         // Limites também valem para operações de recuperação sem cancelamento interativo.

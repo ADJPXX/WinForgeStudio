@@ -14,7 +14,8 @@ public record Help(string Title, string Category, string Description, string Ben
     public string[] SearchKeywords { get; init; } = [];
     public string Reference { get; init; } = "";
     public string Platforms => string.Join("  •  ", SupportedOS.Select(Catalog.DisplayOS)) +
-        (Catalog.LastBuildFor(Id) is int max ? $" até a build {max}" : "");
+        (Catalog.LastBuildFor(Id) is int max ? $" até a build {max}" : "") +
+        (Catalog.RequirementsFor(Id) is { } policy ? "  •  " + policy.Describe() : "");
     public bool HasMetadata => Id.Length != 0;
     public bool HasReference => Reference.Length != 0;
     public string SearchText => string.Join(' ', Title, Category, Subcategory, Description, Benefits, Risks,

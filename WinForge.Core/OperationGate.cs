@@ -11,9 +11,8 @@ internal sealed class OperationGate
     internal Task RunAsync(Func<Task> work, CancellationToken token) =>
         RunAsync(async () => { await work().ConfigureAwait(false); return true; }, token);
 
-    internal async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken token)
+    private void Enter()
     {
-        token.ThrowIfCancellationRequested();
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(closing != null, this);
@@ -22,6 +21,19 @@ internal sealed class OperationGate
             if (!semaphore.Wait(0))
                 throw new InvalidOperationException("Outra operação de imagem está em andamento.");
         }
+    }
+
+    internal T Run<T>(Func<T> work)
+    {
+        Enter();
+        try { return work(); }
+        finally { lock (sync) semaphore.Release(); }
+    }
+
+    internal async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Enter();
         try { return await work().ConfigureAwait(false); }
         catch (Exception error) when (Failure.HasUnconfirmedProcess(error))
         {

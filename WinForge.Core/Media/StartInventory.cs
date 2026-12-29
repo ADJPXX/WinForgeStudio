@@ -57,7 +57,10 @@ internal static class StartInventory
                     }
                 }
             }
-            catch (DirectoryNotFoundException) when (folder.Depth == 0) { }
+            catch (DirectoryNotFoundException ex) when (folder.Depth == 0)
+            {
+                System.Diagnostics.Trace.TraceInformation("Diretório opcional do Iniciar ausente. {0}", ex.Message);
+            }
             catch (Exception ex) when (AccessError(ex)) { skipped++; }
         }
         if (skipped > 0)
@@ -91,7 +94,10 @@ internal static class StartInventory
                     entries.TryAdd(key, new(Valid(name) ? name : target, relative, target));
                 }
             }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                System.Diagnostics.Trace.TraceInformation("Layout opcional ausente. {0}", ex.Message);
+            }
             catch (Exception ex) when (AccessError(ex) || ex is JsonException or XmlException or InvalidOperationException)
             {
                 warnings.Add($"Menu Iniciar parcial. Layout inválido, inacessível ou maior que 1 MiB em {relative}.");

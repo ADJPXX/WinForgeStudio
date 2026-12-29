@@ -1,0 +1,223 @@
+// C# 5 para o Add-Type do Windows PowerShell 5.1, sem dependência do SDK ou do WinForge no destino.
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace WinForge.Setup
+{
+    public static class InstallerJob
+    {
+        const int BasicAccountingInformation = 1, BasicProcessIdList = 3, ExtendedLimitInformation = 9;
+        const uint KillOnJobClose = 0x2000, ExtendedStartupInfoPresent = 0x80000, CreateNoWindow = 0x08000000;
+        const int JobList = 0x2000D;
+
+        public static int Run(string file, string args, string directory, int milliseconds)
+        {
+            if (milliseconds < 1) throw new TimeoutException("Prazo esgotado antes da criação do processo.");
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (SafeWaitHandle job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero))
+            {
+                if (job.IsInvalid) throw Error("CreateJobObject");
+                Limits limits = new Limits();
+                limits.Basic.Flags = KillOnJobClose;
+                if (!SetInformationJobObject(job, ExtendedLimitInformation, ref limits, Marshal.SizeOf(typeof(Limits))))
+                    throw Error("KILL_ON_JOB_CLOSE");
+
+                ProcessInfo child = Start(job, file, args, directory);
+                using (SafeWaitHandle process = new SafeWaitHandle(child.Process, true))
+                using (SafeWaitHandle thread = new SafeWaitHandle(child.Thread, true))
+                {
+                    try
+                    {
+                        // Um bootstrapper pode encerrar e deixar processos ainda instalando componentes.
+                        while (Active(job) != 0)
+                        {
+                            long left = milliseconds - elapsed.ElapsedMilliseconds;
+                            if (left <= 0) throw new TimeoutException("Prazo esgotado.");
+                            Thread.Sleep((int)Math.Min(left, 100L));
+                        }
+                        int result;
+                        if (WaitForSingleObject(process, 10000) != 0)
+                            throw new InvalidOperationException("O processo raiz não confirmou a saída.");
+                        if (!GetExitCodeProcess(process, out result)) throw Error("GetExitCodeProcess");
+                        return result;
+                    }
+                    catch (Exception failure)
+                    {
+                        string snapshot;
+                        try { snapshot = ActivePids(job); }
+                        catch (Exception diagnostic) { snapshot = "consulta indisponível (" + diagnostic.Message + ")"; }
+                        string details = failure.Message + " Raiz PID " + child.ProcessId +
+                            ". PIDs ativos antes do encerramento do job: " + snapshot + ".";
+                        try
+                        {
+                            if (!TerminateJobObject(job, 1223)) throw Error("TerminateJobObject");
+                            Stopwatch finalization = Stopwatch.StartNew();
+                            while (Active(job) != 0)
+                            {
+                                if (finalization.ElapsedMilliseconds >= 15000)
+                                    throw new TimeoutException("Ainda há processos ativos.");
+                                Thread.Sleep(40);
+                            }
+                            if (WaitForSingleObject(process, 5000) != 0)
+                                throw new InvalidOperationException("A raiz não confirmou a saída.");
+                        }
+                        catch (Exception stop)
+                        {
+                            throw new InvalidOperationException(details + " Encerramento não confirmado. " + stop.Message,
+                                new AggregateException(failure, stop));
+                        }
+                        throw new InvalidOperationException(details + " Árvore encerrada. Nenhum processo ativo no job.", failure);
+                    }
+                }
+            }
+        }
+
+        // JOB_LIST cria o processo já associado. Não há intervalo em que um instalador possa
+        // iniciar descendentes fora do job. Nenhum handle é herdado. Falha de associação aborta a fila.
+        static ProcessInfo Start(SafeWaitHandle job, string file, string args, string directory)
+        {
+            IntPtr bytes = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
+            if (bytes == IntPtr.Zero) throw Error("Tamanho da lista de atributos");
+            int size = bytes.ToInt32();
+            IntPtr attributes = Marshal.AllocHGlobal(checked(size + IntPtr.Size));
+            bool initialized = false;
+            try
+            {
+                initialized = InitializeProcThreadAttributeList(attributes, 1, 0, ref bytes);
+                if (!initialized) throw Error("InitializeProcThreadAttributeList");
+                IntPtr value = IntPtr.Add(attributes, size);
+                Marshal.WriteIntPtr(value, job.DangerousGetHandle());
+                if (!UpdateProcThreadAttribute(attributes, 0, new IntPtr(JobList), value, new IntPtr(IntPtr.Size),
+                    IntPtr.Zero, IntPtr.Zero)) throw Error("PROC_THREAD_ATTRIBUTE_JOB_LIST");
+                StartupInfoEx info = new StartupInfoEx();
+                info.Size = Marshal.SizeOf(typeof(StartupInfoEx));
+                info.Attributes = attributes;
+                ProcessInfo child;
+                StringBuilder line = new StringBuilder("\"" + file + "\" " + args);
+                if (!CreateProcessW(file, line, IntPtr.Zero, IntPtr.Zero, false, ExtendedStartupInfoPresent | CreateNoWindow,
+                    IntPtr.Zero, directory, ref info, out child)) throw Error("CreateProcessW");
+                return child;
+            }
+            finally
+            {
+                if (initialized) DeleteProcThreadAttributeList(attributes);
+                Marshal.FreeHGlobal(attributes);
+                GC.KeepAlive(job);
+            }
+        }
+
+        static Exception Error(string operation)
+        {
+            int code = Marshal.GetLastWin32Error();
+            return new Win32Exception(code, operation + " (" + code + "): " + new Win32Exception(code).Message);
+        }
+
+        static uint Active(SafeWaitHandle job)
+        {
+            Accounting accounting;
+            if (!QueryInformationJobObject(job, BasicAccountingInformation, out accounting,
+                Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero)) throw Error("Contagem de processos do job");
+            return accounting.Active;
+        }
+
+        static string ActivePids(SafeWaitHandle job)
+        {
+            // O snapshot auxilia o diagnóstico. O alvo do encerramento é sempre o job, nunca um PID reutilizável.
+            for (int capacity = 16; capacity <= 65536; capacity *= 2)
+            {
+                int size = 8 + capacity * IntPtr.Size;
+                IntPtr list = Marshal.AllocHGlobal(size);
+                try
+                {
+                    if (!QueryInformationJobObject(job, BasicProcessIdList, list, size, IntPtr.Zero))
+                    {
+                        if (Marshal.GetLastWin32Error() == 234) continue; // ERROR_MORE_DATA
+                        throw Error("PIDs do job");
+                    }
+                    int count = Marshal.ReadInt32(list, 4);
+                    if (count < Marshal.ReadInt32(list) || count > capacity) continue;
+                    string[] ids = new string[count];
+                    for (int i = 0; i < count; i++)
+                        ids[i] = Marshal.ReadIntPtr(list, 8 + i * IntPtr.Size).ToString();
+                    return count == 0 ? "nenhum" : string.Join(", ", ids);
+                }
+                finally { Marshal.FreeHGlobal(list); }
+            }
+            throw new InvalidOperationException("A lista de processos excedeu 65.536 entradas.");
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BasicLimits
+        {
+            public long ProcessTime, JobTime;
+            public uint Flags;
+            public UIntPtr MinSet, MaxSet;
+            public uint ProcessLimit;
+            public UIntPtr Affinity;
+            public uint Priority, Scheduling;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Limits
+        {
+            public BasicLimits Basic;
+            public ulong Reads, Writes, Other, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Accounting
+        {
+            public long User, Kernel, PeriodUser, PeriodKernel;
+            public uint Faults, Total, Active, Terminated;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct StartupInfoEx
+        {
+            public int Size;
+            public IntPtr Reserved, Desktop, Title;
+            public uint X, Y, Width, Height, XChars, YChars, Fill, Flags;
+            public ushort ShowWindow, ReservedSize;
+            public IntPtr ReservedData, Input, Output, Error, Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ProcessInfo
+        {
+            public IntPtr Process, Thread;
+            public uint ProcessId, ThreadId;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        static extern SafeWaitHandle CreateJobObjectW(IntPtr security, IntPtr name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetInformationJobObject(SafeWaitHandle job, int kind, ref Limits limits, int size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool QueryInformationJobObject(SafeWaitHandle job, int kind, out Accounting counts, int size, IntPtr returned);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool QueryInformationJobObject(SafeWaitHandle job, int kind, IntPtr list, int size, IntPtr returned);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool TerminateJobObject(SafeWaitHandle job, uint code);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr length);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, IntPtr key, IntPtr value, IntPtr length,
+            IntPtr previous, IntPtr returned);
+        [DllImport("kernel32.dll")]
+        static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern bool CreateProcessW(string file, StringBuilder line, IntPtr processSecurity, IntPtr threadSecurity,
+            bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfoEx info, out ProcessInfo child);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern uint WaitForSingleObject(SafeWaitHandle process, uint milliseconds);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetExitCodeProcess(SafeWaitHandle process, out int code);
+    }
+}

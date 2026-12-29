@@ -10,6 +10,23 @@ public sealed class OfflineRegistrySessionTests
 {
     private static readonly Edit Sample = new(Hive.Software, @"Policies\Example", "Enabled", 1);
 
+    [Fact]
+    public void NextBootControlSetTakesPrecedenceAndInvalidDataCannotDefaultToOne()
+    {
+        Assert.Equal(3, WindowsHiveAccess.SelectControlSet(3, 2));
+        Assert.Equal(2, WindowsHiveAccess.SelectControlSet(0, 2));
+        Assert.Equal(7, WindowsHiveAccess.SelectControlSet(null, 7));
+        Assert.Equal(0, WindowsHiveAccess.SelectControlSet("1", 1000));
+    }
+
+    [Fact]
+    public void AWellFormedHiveTokenCannotAuthorizeAnExternalRegistryFile()
+    {
+        var engine = new MediaEngine();
+        var args = new[] { "load", @"HKLM\WinForge_" + Guid.NewGuid().ToString("N"), @"X:\unowned\SOFTWARE" };
+        Assert.Throws<InvalidOperationException>(() => { _ = engine.RunAsync("reg.exe", args, "Teste", default); });
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLinkW(string link, string existing, nint security);
@@ -189,6 +206,7 @@ public sealed class OfflineRegistrySessionTests
         public Action? AfterLoad { get; init; }
         public Action? OnWrite { get; init; }
         public Action? BeforeUnload { get; init; }
+        public Func<Task>? DuringRetry { get; init; }
 
         public Lab()
         {
@@ -285,7 +303,7 @@ public sealed class OfflineRegistrySessionTests
         public Task DelayAsync(int milliseconds)
         {
             Delays.Add(milliseconds);
-            return Task.CompletedTask;
+            return DuringRetry?.Invoke() ?? Task.CompletedTask;
         }
     }
 
@@ -318,6 +336,23 @@ public sealed class OfflineRegistrySessionTests
         await Task.WhenAll(session.DisposeAsync().AsTask(), session.DisposeAsync().AsTask(), Task.Run(session.Dispose));
         Assert.Equal(new[] { "load", "collect", "unload" }, lab.Events);
         Assert.Throws<ObjectDisposedException>(() => session.Write(Sample));
+        Assert.Empty(lab.Markers);
+    }
+
+    [Fact]
+    public async Task SynchronousDisposeRetriesWithoutNeedingTheCallersDispatcher()
+    {
+        using var lab = new Lab
+        {
+            FailedUnloads = 1,
+            DuringRetry = async () => await Task.Yield(),
+            BeforeUnload = () => Assert.Null(SynchronizationContext.Current)
+        };
+        var session = await lab.OpenAsync();
+        await ShutdownTests.WithoutDispatcher(session.Dispose);
+        await session.DisposeAsync();
+        Assert.Equal(new[] { "load", "collect", "unload", "unload" }, lab.Events);
+        Assert.Empty(lab.Loaded);
         Assert.Empty(lab.Markers);
     }
 

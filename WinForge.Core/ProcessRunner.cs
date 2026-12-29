@@ -201,8 +201,7 @@ internal static class ProcessRunner
             }
             catch (OperationCanceledException) when (endReads.IsCancellationRequested && keepServer)
             {
-                // Um auxiliar herdou o pipe. A raiz já saiu com sucesso e estes
-                // dois comandos não produzem um inventário que exija EOF.
+                Trace.TraceInformation("O auxiliar de montagem manteve um pipe aberto após a saída da ferramenta.");
             }
             catch
             {
@@ -235,7 +234,8 @@ internal static class ProcessRunner
                 try { process.Kill(entireProcessTree: true); }
                 catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException)
                 {
-                    // O job continua responsável por todos os processos mesmo se o pai já saiu.
+                    Trace.TraceWarning("Kill não confirmou a árvore de {0}. O job confirmará a saída. {1}",
+                        Path.GetFileName(path), ex.Message);
                 }
             }
         }

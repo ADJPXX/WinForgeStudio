@@ -3,23 +3,289 @@ using WinForge.UI;
 
 namespace WinForge.Tests;
 
-public sealed class ImageWorkflowTests : IDisposable
+public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper output) : IDisposable
 {
     private const string Copilot = "Microsoft.Copilot_1.2408.10.0_neutral_~_8wekyb3d8bbwe";
     private const string NewCopilot = "Microsoft.Copilot_2.2512.10.0_neutral_~_8wekyb3d8bbwe";
     private const string Clipchamp = "Clipchamp.Clipchamp_4.0.8.0_x64__yxz26nhyzhsrt";
     private const string Staged = "Microsoft.YourPhone_1.0.0.0_x64__8wekyb3d8bbwe";
+    [Fact]
+    public async Task MixedProfileCanRoundTripBeforeMediaAndCheckAllTypesInOneMount()
+    {
+        var stored = new StudioProfile
+        {
+            Image = ProfileImage.Capture(Pro, [Pro], Setup),
+            Components = [new("Appx", Copilot, false), new("Feature", "NetFx3", true)],
+            FirstSignInFamilies = ["Vendor.Sample_abcde12345678"]
+        };
+        await stored.SaveAsync(ProfilePath);
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(vm.HasSource);
+        Assert.Empty(workflow.Session.Reads);
+        Assert.Equal(3, vm.Review.Count);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var again = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(stored.Components, again.Components);
+        Assert.Equal(stored.FirstSignInFamilies, again.FirstSignInFamilies);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Equal((Pro.Index, true), Assert.Single(workflow.Session.Reads));
+        Assert.Contains(stored.FirstSignInFamilies.Single(), workflow.Dialogs.Questions.Last());
+        Assert.False(vm.HasProfileApps);
+        Assert.Equal(2, vm.Components.Count(c => c.Selected));
+    }
+
     private const string OneDrive = "priv-remove-onedrive";
+
+    [Fact]
+    public async Task LegacyOneDriveSelectionReportsOnlyMissingActionsAndRequiresConsentWithoutMedia()
+    {
+        const string legacy = """{"Version":1,"Tweaks":{"priv-remove-onedrive":0}}""";
+        await File.WriteAllTextAsync(ProfilePath, legacy);
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        flow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Empty(flow.Dialogs.Errors);
+        Assert.Equal(8, vm.View);
+        Assert.Equal(OneDrive, Assert.Single(vm.Review).Help.Id);
+        Assert.True(vm.HasOneDriveNotice);
+        Assert.Contains("Microsoft.OneDriveSync", vm.OneDriveNotice);
+        Assert.Contains("redirecionamento", vm.OneDriveNotice);
+        flow.Dialogs.Answers.Enqueue(false);
+        vm.SelectOneDriveCommand.Execute(null);
+        Assert.Equal(OneDrive, Assert.Single(vm.Review).Help.Id);
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        flow.Dialogs.Answers.Enqueue(true);
+        vm.SelectOneDriveCommand.Execute(null);
+        Assert.Contains(nameof(vm.HasOneDriveNotice), changed);
+        Assert.False(vm.HasOneDriveNotice);
+        Assert.Equal(3, vm.Review.Count);
+        changed.Clear();
+        vm.Tweaks.Single(c => c.Help.Id == "priv-block-onedrive-folder-move").Selected = false;
+        Assert.Contains(nameof(vm.OneDriveNotice), changed);
+        Assert.Contains("redirecionamento", vm.OneDriveNotice);
+        Assert.DoesNotContain("Microsoft.OneDriveSync", vm.OneDriveNotice);
+        vm.Tweaks.Single(c => c.Help.Id == "priv-block-onedrive-folder-move").Selected = true;
+        vm.KindIndex = Array.IndexOf(vm.Kinds, "Primeiro acesso");
+        vm.ComponentList.Single(c => c.Help.Id == "first-sign-in-appx-onedrive-sync").Selected = false;
+        Assert.DoesNotContain("redirecionamento", vm.OneDriveNotice);
+        Assert.Contains("Microsoft.OneDriveSync", vm.OneDriveNotice);
+        vm.Tweaks.Single(c => c.Help.Id == OneDrive).Selected = false;
+        Assert.False(vm.HasOneDriveNotice);
+        Assert.Empty(vm.OneDriveNotice);
+        Assert.Equal(legacy, await File.ReadAllTextAsync(ProfilePath));
+        Assert.Null(flow.Session.Source);
+        Assert.Empty(flow.Session.Reads);
+    }
+
+    [Fact]
+    public async Task MeasureReviewWithoutMountOrInstallerContentRead()
+    {
+        var path = Path.Combine(directory.FullName, "fila.exe");
+        await using var locked = File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        locked.SetLength(16 * 1024 * 1024);
+        var mixed = new List<ComponentChange> { new("Appx", Copilot, false), new("Feature", "NetFx3", true) };
+        foreach (int count in new[] { -1, 0, 200 })
+        {
+            var sample = new StudioProfile
+            {
+                Tweaks = new() { [OneDrive] = 0 },
+                Components = count < 0 ? [] : mixed,
+                Apps = Enumerable.Range(0, Math.Max(0, count)).Select(i =>
+                    new AppReference(path, new string('A', 64), "/S /id=" + i)).ToList()
+            };
+            await sample.SaveAsync(ProfilePath);
+            await using var workflow = new Workflow(ProfilePath);
+            var elapsed = new List<double>();
+            for (int n = 0; n <= 25; n++)
+            {
+                workflow.Dialogs.Answers.Enqueue(true);
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                await workflow.Model.LoadProfileCommand.ExecuteAsync(null);
+                Assert.Empty(workflow.Dialogs.Errors);
+                Assert.Equal(sample.Apps.Count, workflow.Model.Queue.Count);
+                Assert.Equal(1 + sample.Components.Count + sample.Apps.Count, workflow.Model.Review.Count);
+                if (n > 0) elapsed.Add(timer.Elapsed.TotalMilliseconds);
+            }
+            Assert.Empty(workflow.Session.Reads);
+            Assert.Null(workflow.Session.Source);
+            elapsed.Sort();
+            output.WriteLine($"Componentes {sample.Components.Count}, fila {sample.Apps.Count}, mediana {elapsed[12]:F2} ms, P95 {elapsed[23]:F2} ms");
+        }
+    }
     private static readonly Edition Home = new(1, "Windows 11 Home", "10.0.26100.1", "x64", 7100);
     private static readonly Edition Pro = Home with { Index = 6, Name = "Windows 11 Pro" };
     private static readonly Edition Setup = Home with { Index = 2, Name = "Windows Setup" };
     private static readonly Edition Pe = Home with { Name = "Windows PE" };
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("WinForgeWorkflow-");
     private string ProfilePath => Path.Combine(directory.FullName, "configuração.json");
+
+    [Fact]
+    public async Task MultipleEditionsIdentifyActualSetupTargetInReviewAndBothConfirmations()
+    {
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        Assert.False(vm.HasEditionNotice);
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        var pro = vm.Editions.Single(e => e.Data == Pro);
+        pro.Keep = true;
+        Assert.Contains(nameof(vm.HasEditionNotice), changed);
+        Assert.Contains(nameof(vm.EditionNotice), changed);
+        Assert.Equal(StudioSession.EditionScope([Home, Pro], true, false), vm.EditionNotice);
+        changed.Clear();
+        vm.Primary = pro;
+        Assert.Contains(nameof(vm.EditionNotice), changed);
+        Assert.Equal(StudioSession.EditionScope([Pro, Home], true, false), vm.EditionNotice);
+        changed.Clear();
+        vm.Options.Single(f => f.Key == nameof(SetupOptions.Partition)).Marked = true;
+        Assert.Contains(nameof(vm.EditionNotice), changed);
+        vm.Options.Single(f => f.Key == nameof(SetupOptions.ConfirmErase)).Text = "APAGAR 0";
+        string notice = vm.EditionNotice;
+        Assert.Contains("índice 1, Windows 11 Pro", notice);
+        Assert.Contains("#2 Windows 11 Home", notice);
+        Assert.Contains("$OEM$", notice);
+        flow.Dialogs.Answers.Enqueue(true);
+        flow.Dialogs.Answers.Enqueue(false);
+        await vm.GenerateCommand.ExecuteAsync("iso");
+        Assert.Empty(flow.Dialogs.Errors);
+        Assert.Equal(2, flow.Dialogs.Questions.Count);
+        Assert.All(flow.Dialogs.Questions, message => Assert.Contains(notice, message));
+        Assert.Empty(flow.Session.Builds);
+        vm.Editions.Single(e => e.Data == Home).Keep = false;
+        Assert.False(vm.HasEditionNotice);
+        Assert.Empty(vm.EditionNotice);
+    }
+
+    [Fact]
+    public async Task FirstAccessBatchUsesDisplayedFamiliesOnlyAndRemainsIndependentFromThePreset()
+    {
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        vm.Page = 1;
+        vm.KindIndex = Array.IndexOf(vm.Kinds, "Primeiro acesso");
+        Assert.True(vm.ShowAppSelection);
+        vm.AppFilter = "whatsapp";
+        var row = Assert.Single(vm.ComponentList);
+        Assert.Equal("FirstSignIn", row.Group);
+        flow.Dialogs.Answers.Enqueue(false);
+        vm.SelectFilteredAppsCommand.Execute("select");
+        Assert.False(row.Selected);
+        flow.Dialogs.Answers.Enqueue(true);
+        vm.SelectFilteredAppsCommand.Execute("select");
+        Assert.True(row.Selected);
+        var preset = vm.Presets.First();
+        flow.Dialogs.Answers.Enqueue(true);
+        vm.UsePresetCommand.Execute(preset);
+        Assert.Contains($"Adicionar {preset.Preset.Ids.Length}", flow.Dialogs.Questions.Last());
+        Assert.True(row.Selected);
+        vm.SelectFilteredAppsCommand.Execute("clear");
+        Assert.False(row.Selected);
+        Assert.Equal(preset.Preset.Ids.Length, vm.Review.Count);
+        Assert.Empty(flow.Session.Reads);
+    }
+
+    [Fact]
+    public async Task UpdatePrerequisitesCanMoveWithoutReorderingDriversAndPersistToJson()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        var latest = Path.Combine(directory.FullName, "cumulativa.msu");
+        var prerequisite = Path.Combine(directory.FullName, "anterior.cab");
+        void UnexpectedChange() => throw new InvalidOperationException("Reordenação mudou o destino do driver.");
+        var first = new Integration(latest, false, false, true, UnexpectedChange);
+        var other = new Integration(prerequisite, false, false, true, UnexpectedChange);
+        vm.Integrations.Add(first);
+        vm.Integrations.Add(new Integration(directory.FullName, true, true, false, UnexpectedChange));
+        vm.Integrations.Add(other);
+        vm.EarlierCommand.Execute(other);
+        vm.EarlierCommand.Execute(other);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var saved = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(new[] { prerequisite, latest }, saved.Updates);
+        var folder = Assert.Single(saved.Drivers);
+        Assert.True(folder.Boot);
+        Assert.False(folder.Install);
+        vm.LaterCommand.Execute(other);
+        Assert.Same(first, vm.Integrations[0]);
+    }
     public void Dispose() => directory.Delete(true);
 
-    private sealed class Session(bool newer) : IStudioSession
+    [Fact]
+    public async Task AccountWarningsTrackTheEditionAndOnlyTheIsoMayContainThePassword()
     {
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        vm.Page = 5;
+        Assert.Empty(vm.SetupNotice);
+        vm.Options.Single(f => f.Key == nameof(SetupOptions.BypassNRO)).Marked = true;
+        Assert.Contains("BypassNRO", vm.SetupNotice);
+        Assert.Contains("com e sem rede", vm.SetupNotice);
+        var notifications = new List<string?>();
+        vm.PropertyChanged += (_, change) => notifications.Add(change.PropertyName);
+        await vm.OpenCommand.ExecuteAsync(null);
+        Assert.Contains(nameof(vm.SetupNotice), notifications);
+        Assert.Contains(Home.Version, vm.SetupNotice);
+        notifications.Clear();
+        vm.Primary = vm.Editions.Single(row => row.Data == Pro);
+        Assert.Contains(nameof(vm.SetupNotice), notifications);
+        Assert.Contains(Pro.Name, vm.SetupNotice);
+        var map = vm.Options.ToDictionary(f => f.Key);
+        map[nameof(SetupOptions.UserName)].Text = "Laboratorio";
+        map[nameof(SetupOptions.AutoLogon)].Marked = true;
+        const string password = "Senha<&>secreta!";
+        const string escaped = "Senha&lt;&amp;&gt;secreta!";
+        map[nameof(SetupOptions.Password)].Password = password;
+        Assert.Contains("texto claro", vm.SetupNotice);
+        Assert.Contains("<AutoLogon>", vm.Xml);
+        Assert.Contains("••••••", vm.Xml);
+        flow.Dialogs.Answers.Enqueue(false);
+        await vm.GenerateCommand.ExecuteAsync("iso");
+        var confirmation = flow.Dialogs.Questions.Last();
+        Assert.Contains("texto claro", confirmation);
+        Assert.Contains("BypassNRO", confirmation);
+        foreach (string text in new[] { vm.SetupNotice, vm.Xml, confirmation, vm.Inspector.Technical })
+        {
+            Assert.DoesNotContain(password, text);
+            Assert.DoesNotContain(escaped, text);
+        }
+        Assert.Empty(flow.Session.Builds);
+        Assert.Empty(flow.Session.Reads);
+        map[nameof(SetupOptions.AutoLogon)].Marked = false;
+        map[nameof(SetupOptions.Password)].Password = "";
+        map[nameof(SetupOptions.OmitLocalPassword)].Marked = true;
+        Assert.DoesNotContain("texto claro", vm.SetupNotice);
+        Assert.DoesNotContain("<Password>", vm.Xml);
+    }
+
+    [Fact]
+    public async Task PreviewRemainsVisibleAfterOperationAndExpiresOnSelectionChange()
+    {
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        await vm.PreviewPlanCommand.ExecuteAsync(null);
+        Assert.True(vm.Idle);
+        Assert.True(vm.HasPreview);
+        Assert.Contains("Edição 1", vm.PreviewText);
+        vm.Split.Selected = true;
+        Assert.False(vm.HasPreview);
+        Assert.Empty(flow.Session.Builds);
+    }
+
+    private sealed class Session(bool newer) : IStudioSession, IPreviewSession
+    {
+        public Task<string> PreviewAsync(StudioProfile profile, int primary, int[] retain, int bootIndex, bool advanced, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult($"Edição {primary} • {retain.Length} índice(s) escolhido(s)");
+        }
         public AutomaticRecovery Recovery { get; } = new();
         public ImageSource? Source { get; private set; }
         public List<(int Index, bool Advanced)> Reads { get; } = [];
@@ -135,6 +401,9 @@ public sealed class ImageWorkflowTests : IDisposable
         vm.SetInventory(new EditionInventory(new ImageAppInventory([], [], "DISM indisponível"), [feature]));
         workflow.Dialogs.Answers.Enqueue(true);
         await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Empty(workflow.Session.Reads);
+        Assert.True(vm.HasProfileApps);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
         Assert.Equal((1, false), Assert.Single(workflow.Session.Reads));
         Assert.Equal("appx-clipchamp", Assert.Single(vm.Review).Help.Id);
         Assert.Contains(vm.Components, row => row.Item is Component item && item == feature);
@@ -179,6 +448,58 @@ public sealed class ImageWorkflowTests : IDisposable
         Assert.Contains(vm.Review, row => row.Help.Technical.Contains("boot.wim"));
         vm.Queue.RemoveAt(1);
         Assert.Equal(6, vm.Review.Count);
+    }
+
+    [Fact]
+    public async Task PinSelectionStaysConsistentAcrossInspectorSaveDisableAndLegacyImport()
+    {
+        await using var workflow = new Workflow(ProfilePath);
+        var vm = workflow.Model;
+        vm.Page = 1;
+        vm.TogglePromotionsCommand.Execute(null);
+        var layout = Assert.Single(vm.ComponentList, c => c.HasPins);
+        Assert.Same(layout, Assert.Single(vm.Tweaks, c => c.HasPins));
+        Assert.Contains("Pro/Edu/Ent 24H2+ · substitui todos os fixados", layout.Hint);
+        Assert.Contains("Windows 11 Home", layout.Hint);
+        Assert.False(layout.ShowPins);
+        layout.Selected = true;
+        Assert.True(layout.ShowPins);
+        string[] Selected() => layout.Pins.Where(p => p.Selected).Select(p => p.Id).ToArray();
+        Assert.Equal(new[] { "settings", "explorer" }, Selected());
+        var settings = layout.Pins.Single(p => p.Id == "settings");
+        layout.Pins.Single(p => p.Id == "explorer").Selected = false;
+        Assert.False(settings.CanChange);
+        settings.Selected = false;
+        Assert.Equal("settings", Assert.Single(Selected()));
+        layout.Pins.Single(p => p.Id == "store").Selected = true;
+        Assert.True(settings.CanChange);
+        layout.Pins.Single(p => p.Id == "terminal").Selected = true;
+        settings.Selected = false;
+        var custom = new[] { "terminal", "store" };
+        Assert.Equal(custom, Selected());
+        Assert.Contains("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", vm.Inspector.Technical);
+        Assert.Equal(layout.Help, Assert.Single(vm.Review).Help);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var saved = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(custom, saved.StartPins);
+        Assert.Equal(layout.Help.Technical, Assert.Single(saved.Resolve()).Help.Technical);
+
+        layout.Pins.Single(p => p.Id == "calculator").Selected = true;
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Equal(custom, Selected());
+        layout.Selected = false;
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Null((await StudioProfile.LoadAsync(ProfilePath)).StartPins);
+        await File.WriteAllTextAsync(ProfilePath, """{"Version":1,"Tweaks":{"minimal-pins":0}}""");
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.True(layout.ShowPins);
+        Assert.Equal(new[] { "settings", "explorer" }, Selected());
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("\"StartPins\"", await File.ReadAllTextAsync(ProfilePath));
+        Assert.Empty(workflow.Dialogs.Errors);
+        Assert.Empty(workflow.Session.Reads);
     }
 
     [Fact]
@@ -349,6 +670,16 @@ public sealed class ImageWorkflowTests : IDisposable
         if (openFirst) await vm.OpenCommand.ExecuteAsync(null);
         workflow.Dialogs.Answers.Enqueue(true);
         await vm.LoadProfileCommand.ExecuteAsync(null);
+        if (!openFirst)
+        {
+            Assert.False(vm.HasSource);
+            Assert.Equal(3, vm.Review.Count);
+            await vm.SaveProfileCommand.ExecuteAsync(null);
+            var beforeMedia = await StudioProfile.LoadAsync(ProfilePath);
+            Assert.Equal(Pro.Name, beforeMedia.Image?.Primary.Name);
+            Assert.Equal(saved.Components, beforeMedia.Components);
+            await vm.OpenCommand.ExecuteAsync(null);
+        }
         Assert.Equal(Pro, vm.Primary?.Data);
         Assert.True(vm.HasPendingRemovals);
         Assert.Equal(3, vm.Review.Count);
@@ -392,6 +723,7 @@ public sealed class ImageWorkflowTests : IDisposable
         var vm = workflow.Model;
         workflow.Dialogs.Answers.Enqueue(true);
         await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(vm.HasSource);
         Assert.Empty(workflow.Session.Reads);
         workflow.Dialogs.Answers.Enqueue(false);
         await vm.ScanAppsCommand.ExecuteAsync(null);
@@ -424,6 +756,8 @@ public sealed class ImageWorkflowTests : IDisposable
         await saved.SaveAsync(ProfilePath);
         workflow.Dialogs.Answers.Enqueue(true);
         await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(vm.HasSource);
+        await vm.OpenCommand.ExecuteAsync(null);
         Assert.True(vm.HasProfileApps);
         vm.Primary = vm.Editions.Single(e => e.Data == Home);
         Assert.False(vm.HasProfileApps);
@@ -452,6 +786,8 @@ public sealed class ImageWorkflowTests : IDisposable
         var vm = workflow.Model;
         workflow.Dialogs.Answers.Enqueue(true);
         await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(vm.HasSource);
+        await vm.OpenCommand.ExecuteAsync(null);
         vm.Page = 1;
         Assert.Empty(workflow.Session.Reads);
         vm.ComponentList.Single(c => c.Help.Id == "appx-clipchamp").Selected = false;
@@ -479,6 +815,8 @@ public sealed class ImageWorkflowTests : IDisposable
         workflow.Dialogs.Answers.Enqueue(true);
         await workflow.Model.LoadProfileCommand.ExecuteAsync(null);
         Assert.Empty(workflow.Session.Reads);
+        Assert.False(workflow.Model.HasSource);
+        await workflow.Model.OpenCommand.ExecuteAsync(null);
         Assert.Equal(Pro, workflow.Model.Primary!.Data);
         Assert.Equal(OneDrive, Assert.Single(workflow.Model.Review).Help.Id);
     }
@@ -558,6 +896,9 @@ public sealed class ImageWorkflowTests : IDisposable
         restored.Dialogs.Answers.Enqueue(true);
         restored.Dialogs.Answers.Enqueue(true);
         await current.LoadProfileCommand.ExecuteAsync(null);
+        Assert.False(current.HasSource);
+        Assert.Empty(restored.Session.Reads);
+        await current.ScanAppsCommand.ExecuteAsync(null);
         Assert.Contains(NewCopilot, restored.Dialogs.Questions.Last());
         Assert.Equal((9, false), Assert.Single(restored.Session.Reads));
         Assert.Equal(9, current.Primary?.Data.Index);
@@ -600,8 +941,8 @@ public sealed class ImageWorkflowTests : IDisposable
         workflow.Dialogs.Answers.Enqueue(true);
         workflow.Dialogs.Answers.Enqueue(false);
         await vm.LoadProfileCommand.ExecuteAsync(null);
-        Assert.Contains(NewCopilot, workflow.Dialogs.Questions.Last());
-        Assert.Equal(new[] { (6, false), (9, false) }, workflow.Session.Reads);
+        Assert.Contains("mudou da versão", workflow.Dialogs.Questions.Last());
+        Assert.Equal(new[] { (6, false) }, workflow.Session.Reads);
         Assert.Same(primary, vm.Primary);
         Assert.Same(boot, vm.Boot);
         Assert.Same(row, Assert.Single(vm.Components));

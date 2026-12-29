@@ -134,6 +134,21 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Pro",
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 15063,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -365,6 +380,21 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Pro",
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 16299,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -406,6 +436,46 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Pro",
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 19042,
+          "Revision": 1620,
+          "ExactBuild": true
+        },
+        {
+          "Build": 19043,
+          "Revision": 1620,
+          "ExactBuild": true
+        },
+        {
+          "Build": 19044,
+          "Revision": 1620,
+          "ExactBuild": true
+        },
+        {
+          "Build": 19045,
+          "Revision": 0,
+          "ExactBuild": true
+        },
+        {
+          "Build": 22000,
+          "Revision": 1761,
+          "ExactBuild": true
+        },
+        {
+          "Build": 22621,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -629,11 +699,26 @@
     "Subcategory": "Iniciar e promoções",
     "WhatItDoes": "Substitui a lista inicial de atalhos fixados no Windows 11 por Configurações e Explorador de Arquivos. A política é aplicada uma vez e permite personalizar a lista depois.",
     "Benefits": "Evita atalhos promocionais como WhatsApp, Adobe Express e LinkedIn, inclusive quando o aplicativo ainda não foi baixado.",
-    "RisksAndDependencies": "Substitui todos os fixados iniciais e mantém os aplicativos instalados. Requer Windows 11 Pro, Enterprise ou Education 24H2 com KB5062660 ou posterior. A edição Home, versões antigas e políticas corporativas podem ignorar a lista.",
+    "RisksAndDependencies": "Substitui os fixados iniciais e mantém os aplicativos instalados. A diretiva de grupo e a aplicação única requerem Windows 11 24H2 com KB5062660 (26100.4770) ou posterior em edição compatível. Políticas corporativas podem substituir a lista.",
     "RiskLevel": "Moderado",
     "SupportedOS": [
       "Win11_24H2_Plus"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Pro",
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 26100,
+          "Revision": 4770,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -693,6 +778,20 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 14393,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -732,6 +831,20 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 14393,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -772,6 +885,20 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 15063,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -812,6 +939,20 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 14393,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -888,11 +1029,26 @@
     "Subcategory": "Inteligência artificial",
     "WhatItDoes": "Impede que a Busca Rápida (Recall) salve capturas periódicas da tela para pesquisar o que foi visto anteriormente.",
     "Benefits": "Impede a formação desse histórico visual local e o uso de disco correspondente em PCs compatíveis.",
-    "RisksAndDependencies": "O Recall perde seu histórico e a política pode apagar capturas anteriores. Requer um Copilot+ PC e Windows 11 24H2 com KB5055627 ou posterior, incluindo 25H2. Liberar a política não dispensa o consentimento do usuário.",
+    "RisksAndDependencies": "Quando aplicada, a política exclui as capturas existentes. O Recall depende de um Copilot+ PC. A política requer Windows 11 24H2 com KB5055627 (26100.3915) ou posterior em edição compatível. Liberá-la mantém a exigência de consentimento do usuário.",
     "RiskLevel": "Moderado",
     "SupportedOS": [
       "Win11_24H2_Plus"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Pro",
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 26100,
+          "Revision": 3915,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -978,6 +1134,20 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 17134,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -1018,6 +1188,21 @@
     "SupportedOS": [
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Pro",
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 22621,
+          "Revision": 1928,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -1059,6 +1244,20 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Enterprise",
+        "Education",
+        "IoT Enterprise"
+      ],
+      "Versions": [
+        {
+          "Build": 17134,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -1279,6 +1478,27 @@
       "Win10",
       "Win11"
     ],
+    "PolicyRequirements": {
+      "Editions": [
+        "Home",
+        "Pro",
+        "Enterprise",
+        "Education",
+        "Enterprise multi-session"
+      ],
+      "Versions": [
+        {
+          "Build": 19045,
+          "Revision": 0,
+          "ExactBuild": true
+        },
+        {
+          "Build": 22631,
+          "Revision": 0,
+          "ExactBuild": false
+        }
+      ]
+    },
     "TechnicalImplementation": {
       "Kind": "Registry",
       "Registry": [
@@ -1310,11 +1530,54 @@
     ]
   },
   {
+    "Id": "priv-block-onedrive-folder-move",
+    "Title": "Bloquear a transferência de pastas para o OneDrive",
+    "Category": "Privacidade e telemetria",
+    "Subcategory": "Navegador e nuvem",
+    "WhatItDoes": "A política de pastas conhecidas impede que novas configurações do cliente OneDrive transfiram a Área de Trabalho, Documentos e Imagens para a nuvem.",
+    "Benefits": "Mantém essas pastas locais em novas contas e reduz solicitações de configurar o backup pelo OneDrive. Não move arquivos já sincronizados.",
+    "RisksAndDependencies": "O usuário perde a opção de proteger essas pastas pelo OneDrive. Providencie outro backup e verifique políticas de redirecionamento da organização.",
+    "RiskLevel": "Moderado",
+    "SupportedOS": [
+      "Win10",
+      "Win11"
+    ],
+    "TechnicalImplementation": {
+      "Kind": "Registry",
+      "Registry": [
+        {
+          "Hive": "SOFTWARE",
+          "Subkey": "Policies\\Microsoft\\OneDrive",
+          "ValueName": "KFMBlockOptIn",
+          "Type": "DWORD",
+          "WhenEnabled": {
+            "Operation": "SetValue",
+            "Data": 1
+          },
+          "WhenDisabled": {
+            "Operation": "DeleteValue"
+          }
+        }
+      ]
+    },
+    "SearchKeywords": [
+      "onedrive",
+      "pastas conhecidas",
+      "documentos",
+      "imagens",
+      "área de trabalho",
+      "known folder move",
+      "desktop",
+      "kfm",
+      "backup"
+    ]
+  },
+  {
     "Id": "priv-remove-onedrive",
     "Title": "Remover o instalador do OneDrive e bloquear a sincronização",
     "Category": "Privacidade e telemetria",
     "Subcategory": "Navegador e nuvem",
-    "WhatItDoes": "Remove as cópias do instalador nas pastas de sistema, esvazia o comando OneDriveSetup no perfil padrão e aplica a política que restringe o uso do OneDrive.",
+    "WhatItDoes": "Remove as cópias do instalador nas pastas de sistema, esvazia o comando OneDriveSetup no perfil padrão e restringe a sincronização. Para incluir Microsoft.OneDriveSync e o bloqueio de pastas, use Remoção completa do OneDrive em Apps da ISO.",
     "Benefits": "Evita a instalação inicial pelos caminhos conhecidos e a sincronização automática de arquivos em novos perfis.",
     "RisksAndDependencies": "A cópia de segurança de pastas e arquivos disponíveis só na nuvem pode ficar inacessível. Confirme cópias locais antes da migração. Atualizações ou outras ferramentas podem repor o instalador.",
     "RiskLevel": "AvancadoAgressivo",
@@ -7927,12 +8190,13 @@
     "Subcategory": "Bibliotecas e desenvolvimento",
     "WhatItDoes": "Instala os componentes do .NET Framework 3.5, incluindo suporte a aplicações antigas das gerações 2.0 e 3.0.",
     "Benefits": "Habilitar evita pedidos de instalação no primeiro uso de aplicativos de gestão antigos.",
-    "RisksAndDependencies": "Use a pasta sources\\sxs da mesma versão em imagens do Windows 10, 11 24H2 ou 25H2. Programas que dependem do CLR 2.0 podem falhar ao desativar o recurso.",
+    "RisksAndDependencies": "Use sources\\sxs da mesma versão. Desativar o recurso pode impedir o uso de programas que exigem o CLR 2.0. A partir da build 28000, use o instalador separado após instalar o Windows.",
     "RiskLevel": "Moderado",
     "SupportedOS": [
       "Win10",
       "Win11"
     ],
+    "LastBuild": 27999,
     "TechnicalImplementation": {
       "Kind": "Feature",
       "FeatureName": "NetFx3",
@@ -8731,12 +8995,13 @@
     "Subcategory": "Bibliotecas e desenvolvimento",
     "WhatItDoes": "Disponibiliza bibliotecas usadas por aplicações das versões 2.0 a 3.5 do .NET Framework.",
     "Benefits": "Evita solicitar a instalação durante a primeira execução de programas antigos.",
-    "RisksAndDependencies": "Exige uma origem compatível. Se a imagem também exibir o recurso NetFx3, escolha uma única forma de manutenção.",
+    "RisksAndDependencies": "Exige uma origem compatível. Se a imagem também exibir o recurso NetFx3, escolha uma única forma de manutenção. A partir da build 28000, o Windows deixou de oferecer esse recurso sob demanda.",
     "RiskLevel": "Moderado",
     "SupportedOS": [
       "Win10",
       "Win11"
     ],
+    "LastBuild": 27999,
     "TechnicalImplementation": {
       "Kind": "Capability",
       "CapabilityName": "NetFX3~~~~",
@@ -9168,12 +9433,13 @@
     "Subcategory": "Bibliotecas e desenvolvimento",
     "WhatItDoes": "Contém arquivos usados para instalar e manter o .NET Framework 3.5 nessa versão do Windows.",
     "Benefits": "Permite reconhecer a dependência de aplicações mais antigas e manter sua fonte compatível.",
-    "RisksAndDependencies": "Remover diretamente o pacote pode afetar instalações e reparos. Prefira alterar o recurso NetFx3.",
+    "RisksAndDependencies": "Remover diretamente o pacote pode afetar instalações e reparos. Prefira alterar o recurso NetFx3. A partir da build 28000, o .NET 3.5 não aceita manutenção offline.",
     "RiskLevel": "AvancadoAgressivo",
     "SupportedOS": [
       "Win10",
       "Win11"
     ],
+    "LastBuild": 27999,
     "TechnicalImplementation": {
       "Kind": "Package",
       "PackageName": "Microsoft-Windows-NetFx3-OnDemand-Package~*",

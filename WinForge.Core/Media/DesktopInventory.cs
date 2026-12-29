@@ -7,7 +7,7 @@ namespace WinForge.Core;
 /// <summary>Registro de software tradicional da imagem. A presença da chave não prova que o binário funciona.</summary>
 public sealed record DesktopApp(string Name, string Publisher, string Version, string Key);
 
-internal static class DesktopInventory
+internal static partial class DesktopInventory
 {
     private const string Uninstall = @"Microsoft\Windows\CurrentVersion\Uninstall";
 
@@ -44,7 +44,7 @@ internal static class DesktopInventory
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                // Uma imagem reduzida pode não ter uma das hives. Consulte a outra separadamente.
+                System.Diagnostics.Trace.TraceInformation("Hive opcional ausente ao consultar programas. {0}", ex.Message);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
@@ -57,7 +57,7 @@ internal static class DesktopInventory
     // Acesso direto e limitado às células REGF de interesse. Nenhuma montagem ou escrita,
     // recuperação de logs, resolução de links ou expansão de variáveis da máquina atual.
     // Formato: https://github.com/libyal/libregf/tree/main/documentation (REGF, capítulos 2 a 4).
-    private sealed class HiveReader(FileStream file, CancellationToken ct)
+    private sealed partial class HiveReader(FileStream file, CancellationToken ct)
     {
         private const int Base = 4096;
         private int size;

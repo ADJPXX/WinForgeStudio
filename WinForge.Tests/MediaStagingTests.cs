@@ -42,7 +42,10 @@ public sealed class MediaStagingTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(destination, "vazia")));
         Assert.Equal("manter", File.ReadAllText(Path.Combine(destination, install)));
         Assert.Empty(File.ReadAllBytes(Path.Combine(destination, "vazio.bin")));
-        Assert.Equal("mídia", File.ReadAllText(Path.Combine(output, "oculto.txt")));
+        string hiddenCopy = Path.Combine(output, "oculto.txt");
+        Assert.Equal("mídia", File.ReadAllText(hiddenCopy));
+        Assert.True(File.GetAttributes(hiddenCopy).HasFlag(FileAttributes.Hidden));
+        Assert.Equal(File.GetLastWriteTimeUtc(hidden), File.GetLastWriteTimeUtc(hiddenCopy));
         Assert.False(File.Exists(Path.Combine(output, "sources", install)));
         Assert.Equal("não copiar", File.ReadAllText(excluded));
         Assert.Equal(data, File.ReadAllBytes(Path.Combine(output, "sources", "boot.wim")));

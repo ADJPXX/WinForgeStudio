@@ -15,6 +15,8 @@ public sealed partial class StudioProfile
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProfileImage? Image { get; init; }
     public Dictionary<string, int> Tweaks { get; init; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? StartPins { get; init; }
     public List<ComponentChange> Components { get; init; } = [];
     // IDs do catálogo, nunca nomes de arquivos, argumentos ou comandos recebidos do perfil.
     public List<string> FirstSignInApps { get; init; } = [];
@@ -24,7 +26,9 @@ public sealed partial class StudioProfile
     public List<DriverFolder> Drivers { get; init; } = [];
     public List<string> Updates { get; init; } = [];
     public bool NoPrompt { get; init; }
+    public IsoOptions Iso { get; init; } = new();
     public bool Esd { get; init; }
+    public bool SplitWim { get; init; }
     public string? FeatureSource { get; init; }
     [JsonIgnore] public bool MigratedDiagnostics { get; private set; }
 
@@ -51,6 +55,10 @@ public sealed partial class StudioProfile
             document.RootElement.TryGetProperty("Format", out var format) && format.ValueKind == JsonValueKind.String &&
             format.ValueEquals(InstalledAppReport.CurrentFormat))
             throw new InvalidDataException("Este JSON é um relatório de aplicativos. Use Apps da ISO → Windows instalado → Abrir relatório.");
+        if (document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("Format", out var tag) && tag.ValueKind == JsonValueKind.String &&
+            tag.ValueEquals(DiagnosticBundle.CurrentFormat))
+            throw new InvalidDataException("Este JSON é um resumo sanitizado do diagnóstico. Abra o perfil original salvo em Salvar JSON.");
         RequireUniqueProperties(document.RootElement);
         var result = document.RootElement.Deserialize<StudioProfile>(Json) ?? throw new InvalidDataException("Perfil vazio.");
         var resolved = result.Resolve();
@@ -82,6 +90,7 @@ public sealed partial class StudioProfile
 
     public TweakDefinition[] Resolve()
     {
+        (Iso ?? throw new InvalidDataException("Opções da ISO ausentes.")).Validate();
         if (Version is not (1 or 2) || Version == 1 && Image != null ||
             Setup is null || Tweaks is null || Components is null ||
             Drivers is null || Updates is null || Drivers.Count > 100 ||
@@ -99,15 +108,31 @@ public sealed partial class StudioProfile
         _ = AppExclusions.Resolve(FirstSignInApps);
         AppExclusions.ValidateFamilies(FirstSignInFamilies);
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        return Tweaks.Select(item =>
+        var resolved = Tweaks.Select(item =>
         {
             var tweak = Catalog.FindTweak(item.Key);
             if (!ids.Add(tweak.Id)) throw new InvalidDataException("O mesmo ajuste foi informado por dois identificadores.");
-            if (tweak.Service == null && item.Value == 0) return tweak;
+            if (tweak.Service == null && item.Value == 0)
+                return tweak.Id == Catalog.PinsId ? Catalog.WithStartPins(tweak, StartPins) : tweak;
             if (tweak.Service != null && item.Value is 2 or 3 or 4)
                 return Catalog.SetServiceMode(tweak, item.Value);
             throw new InvalidDataException("Modo de serviço inválido: " + item.Key);
         }).ToArray();
+        if (StartPins != null && !ids.Contains(Catalog.PinsId))
+            throw new InvalidDataException("A lista de fixados exige o ajuste do Iniciar.");
+        return resolved;
+    }
+
+    internal const string PinsSkipped = "ui-minimal-start-pins ignorado. Os fixados foram preservados. " +
+        "O layout exige Windows 11 Pro, Education ou Enterprise 24H2 com KB5062660 (26100.4770) ou posterior. Home não é compatível.";
+
+    internal TweakDefinition[] ResolveForEdition(Edition edition, out bool skipPins)
+    {
+        var all = Resolve();
+        var pins = all.SingleOrDefault(t => t.Id == Catalog.PinsId);
+        skipPins = pins != null && (!System.Version.TryParse(edition.Version, out var version) ||
+            !Catalog.SupportsBuild(pins.Help, version, string.IsNullOrWhiteSpace(edition.EditionId) ? edition.Name : edition.EditionId));
+        return skipPins ? all.Where(t => t.Id != Catalog.PinsId).ToArray() : all;
     }
 
     private static bool InvalidApps(List<AppReference>? apps) => apps is null || apps.Count > 250 ||
@@ -148,6 +173,48 @@ public sealed partial class StudioProfile
     }
 
     public Task<Software[]> ResolveAppsAsync(CancellationToken ct) => ResolveAppsAsync(ct, null);
+
+    // Prévia sem ler o conteúdo de instaladores grandes. A geração exige o digest salvo e
+    // ResolveAppsAsync e StageAsync o conferem antes de publicar qualquer arquivo.
+    public (Software[] Apps, string[] Warnings) PreviewApps(CancellationToken ct)
+    {
+        if (InvalidApps(Apps)) throw new InvalidDataException("Fila de programas inválida.");
+        var queue = new List<Software>();
+        var warnings = new List<string>();
+        foreach (var reference in Apps)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Provision.Catalog.SingleOrDefault(a => a.Source == reference.Source) is { } catalog)
+            {
+                if (reference.Sha256.Length > 0 &&
+                    !reference.Sha256.Equals(catalog.Sha256, StringComparison.OrdinalIgnoreCase))
+                    warnings.Add($"O hash do catálogo mudou para {catalog.Name}. Ao aceitar, será usada a referência atual.");
+                queue.Add(catalog with { Arguments = reference.Arguments });
+                continue;
+            }
+            try
+            {
+                var path = Provision.RequireLocal(reference.Source, importing: true);
+                if (new FileInfo(path).Length == 0 || reference.Sha256.Length != 64 || !reference.Sha256.All(char.IsAsciiHexDigit))
+                {
+                    warnings.Add($"Arquivo vazio ou sem SHA-256 válido. Adicione novamente {path}.");
+                    continue;
+                }
+                string name = Path.GetFileName(path);
+                var help = new Help(name, "Programas · Arquivo do perfil",
+                    "Instalador ou script local referenciado pelo perfil. O conteúdo ainda não foi conferido.",
+                    "O arquivo será incorporado à mídia para instalação sem depender da pasta original no computador de destino.",
+                    "Use somente uma origem confiável. A geração será interrompida se o arquivo mudar ou o SHA-256 não corresponder ao perfil.",
+                    Risk.Advanced, path + "\nSHA-256 esperado • " + reference.Sha256 + "\nConferência obrigatória na geração.");
+                queue.Add(new(name, path, reference.Arguments, reference.Sha256, help));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                warnings.Add($"Instalador ausente ou inacessível. {reference.Source} • {ex.Message}");
+            }
+        }
+        return (queue.ToArray(), warnings.ToArray());
+    }
 
     public async Task<(Software[] Apps, string[] Warnings)> MatchAppsAsync(CancellationToken ct)
     {
@@ -204,6 +271,12 @@ public sealed partial class StudioProfile
                     warnings.Add($"Instalador ignorado por SHA-256 ausente ou diferente. Confira a origem de {reference.Source}.");
                     continue;
                 }
+            }
+            else if (reference.Sha256.Length > 0 &&
+                !app.Sha256.Equals(reference.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                if (warnings == null) throw new InvalidDataException($"O SHA-256 de {app.Name} mudou no catálogo. Revise o perfil.");
+                warnings.Add($"O hash do catálogo mudou para {app.Name}. Ao aceitar, será usada a referência atual.");
             }
             queue.Add(app with { Arguments = reference.Arguments });
         }

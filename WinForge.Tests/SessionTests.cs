@@ -147,13 +147,18 @@ public sealed class SessionTests
         var restored = StudioProfile.Load(json);
         Assert.Empty(restored.Setup.Password);
         Assert.Empty(restored.Setup.ConfirmErase);
+        Assert.DoesNotContain("WinForge-Partition", Provision.Xml(restored.Setup, "x64", true));
+        Assert.Throws<ArgumentException>(() => Provision.DiskPlan(restored.Setup));
         Assert.Equal(json, restored.Save());
         Assert.Equal(profile.Apps.Select(a => a.Source), (await restored.ResolveAppsAsync(default)).Select(a => a.Source));
         Assert.Throws<ArgumentException>(() => Provision.Xml(restored.Setup, "x64", true, false));
         restored.Setup.ConfirmErase = "APAGAR 3";
         Assert.Throws<ArgumentException>(() => Provision.Xml(restored.Setup, "x64", true, false));
         restored.Setup.Password = "Novo-123";
-        Assert.Contains("<WillWipeDisk>true", Provision.Xml(restored.Setup, "x64", true, false));
+        var answer = Provision.Xml(restored.Setup, "x64", true, false);
+        Assert.Contains("WinForge-Partition.cmd", answer);
+        Assert.Contains("<DiskID>3</DiskID>", answer);
+        Assert.StartsWith("select disk 3", Provision.DiskPlan(restored.Setup));
     }
 
     [Fact]

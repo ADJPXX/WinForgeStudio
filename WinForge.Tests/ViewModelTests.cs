@@ -87,15 +87,38 @@ public class ViewModelTests
         var confirm = map[nameof(SetupOptions.ConfirmErase)];
         partition.Marked = true;
         confirm.Text = "APAGAR 0";
-        Assert.Contains("<WillWipeDisk>true</WillWipeDisk>", vm.Xml);
+        Assert.Contains("WinForge-Partition.cmd", vm.Xml);
+        Assert.Contains("<DiskID>0</DiskID>", vm.Xml);
+        Assert.DoesNotContain("DiskConfiguration", vm.Xml);
         map[nameof(SetupOptions.DiskNumber)].Text = "1";
         Assert.Empty(confirm.Text);
-        Assert.DoesNotContain("WillWipeDisk", vm.Xml);
+        Assert.DoesNotContain("WinForge-Partition.cmd", vm.Xml);
+        Assert.DoesNotContain("InstallTo", vm.Xml);
         confirm.Text = "APAGAR 1";
+        Assert.Contains("<DiskID>1</DiskID>", vm.Xml);
         partition.Marked = false;
         partition.Marked = true;
         Assert.Empty(confirm.Text);
-        Assert.DoesNotContain("WillWipeDisk", vm.Xml);
+        Assert.DoesNotContain("WinForge-Partition.cmd", vm.Xml);
+        Assert.DoesNotContain("InstallTo", vm.Xml);
+    }
+
+    [Fact]
+    public void PreviewRequiresBothAutomaticPartitionAndMatchingConsentForTheActualDiskPlan()
+    {
+        var profile = new StudioProfile { Setup = new() { DiskNumber = "7", ConfirmErase = "APAGAR 7" } };
+        Assert.DoesNotContain("WinForge-Partition.cmd", StudioSession.AutomationPreview(profile, "x64"));
+        profile.Setup.Partition = true;
+        var preview = StudioSession.AutomationPreview(profile, "x64");
+        Assert.Contains(Provision.DiskPlan(profile.Setup), preview);
+        Assert.Contains("WinRE", preview);
+        Assert.Contains("reagentc /info", preview);
+        Assert.DoesNotContain(profile.Setup.ConfirmErase, preview);
+        profile.Setup.DiskNumber = "8";
+        var pending = StudioSession.AutomationPreview(profile, "x64");
+        Assert.DoesNotContain("WinForge-Partition.cmd", pending);
+        Assert.DoesNotContain("select disk", pending, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("InstallTo", pending);
     }
 
     [Fact]

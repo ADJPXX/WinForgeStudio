@@ -175,7 +175,10 @@ public static partial class Provision
             // O JSON é lido como dados. Nenhum argumento ou nome de arquivo é interpolado no código.
             ct.ThrowIfCancellationRequested();
             Directory.CreateDirectory(scripts);
-            var manifest = JsonSerializer.Serialize(new { Show = showProgress, Jobs = jobs }, new JsonSerializerOptions { WriteIndented = true });
+            var manifest = JsonSerializer.Serialize(new
+            {
+                Show = showProgress, TimeoutMinutes = TimeoutMinutes(o), Cleanup = o.CleanupInstallers, Jobs = jobs
+            }, new JsonSerializerOptions { WriteIndented = true });
             await WriteNew(Path.Combine(scripts, "WinForge.json"), manifest, Encoding.UTF8, ct).ConfigureAwait(false);
             await WriteNew(Path.Combine(scripts, "WinForge.ps1"), QueueScript, Encoding.UTF8, ct).ConfigureAwait(false);
             if (setupComplete)
@@ -191,32 +194,91 @@ public static partial class Provision
         ct.ThrowIfCancellationRequested();
     }
 
-    internal const string QueueScript = """
+    private static string InstallerJobSource()
+    {
+        using var source = typeof(Provision).Assembly.GetManifestResourceStream("WinForge.InstallerJob.cs")
+            ?? throw new InvalidDataException("O supervisor da fila não foi incluído no WinForge.");
+        using var reader = new StreamReader(source, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    internal static string QueueScript =>
+        """
         # Requer Windows PowerShell 5.1. A fila é sequencial. Uma falha impede iniciar dependentes.
         $ErrorActionPreference = 'Stop'
-        $log = Join-Path $PSScriptRoot 'WinForge.log'
+        Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop
+        Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+        $log = Join-Path $env:SystemRoot 'Temp\WinForge_Setup.log'
+        $manifest = Join-Path $PSScriptRoot 'WinForge.json'
+        $planId = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+        $state = Join-Path $PSScriptRoot ("WinForge-" + $planId)
         $bin = Join-Path $env:SystemRoot 'System32'
         $apps = Join-Path $env:SystemDrive 'Setup\Apps'
-        $plan = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'WinForge.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $plan = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        function Assert-LocalPath([string]$file) {
+            $path = $file
+            while ($path) {
+                if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
+                    throw "Destino redirecionado. $path"
+                }
+                $path = [IO.Path]::GetDirectoryName($path)
+            }
+        }
         function Write-SetupLog([string]$message) {
-            Add-Content -LiteralPath $log -Value ("{0:s} {1}" -f (Get-Date), $message) -Encoding UTF8
+            $line = "{0:s} {1}" -f (Get-Date), $message
+            Add-Content -LiteralPath (Join-Path $PSScriptRoot 'WinForge.log') -Value $line -Encoding UTF8
+            if ($writer) { $writer.WriteLine($line) }
             if ($plan.Show) { Write-Host $message }
         }
-        function Invoke-Installer([string]$program, [string]$flags) {
-            $parameters = @{FilePath=$program; PassThru=$true; Wait=$true; WorkingDirectory=$PSScriptRoot}
-            if ($flags) { $parameters.ArgumentList = $flags }
-            $proc = Start-Process @parameters
-            try {
-                Write-SetupLog "Código de retorno $($proc.ExitCode)"
-                if ($proc.ExitCode -eq 3010) { Write-SetupLog 'Reinicialização pendente após o término da instalação.' }
-                elseif ($proc.ExitCode -ne 0) { throw "Falha no instalador, código $($proc.ExitCode)." }
+        function Invoke-Installer([string]$program, [string]$flags, [bool]$msix = $false) {
+            # Compilar só ao executar a primeira etapa. Se a política proibir Add-Type, falhar
+            # sem iniciar um instalador que ficaria fora do controle da fila.
+            if (-not ('WinForge.Setup.InstallerJob' -as [type])) {
+                Add-Type -TypeDefinition @'
+        """ + "\n" + InstallerJobSource() + "\n" + """
+        '@ -Language CSharp -ErrorAction Stop
             }
-            finally { $proc.Dispose() }
+            if ($msix) {
+                if ($program -notmatch '\A[A-Za-z]:\\Setup\\Apps\\[0-9]{3,}\.msix\z') { throw 'Caminho MSIX inválido.' }
+                $flags = '-NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; Import-Module ($PSHOME + ''\Modules\Appx\Appx.psd1''); Appx\Add-AppxPackage -Path ''' + $program + ''' -ErrorAction Stop"'
+                $program = Join-Path $PSHOME 'powershell.exe'
+            }
+            $remaining = [long]$plan.TimeoutMinutes * 60000 - $timer.ElapsedMilliseconds
+            if ($remaining -lt 1) { throw 'Prazo esgotado antes de iniciar o instalador.' }
+            $code = [WinForge.Setup.InstallerJob]::Run($program,$flags,$PSScriptRoot,[int]$remaining)
+            Write-SetupLog "Código de retorno $code"
+            if ($code -eq 3010) { Write-SetupLog 'Reinicialização pendente após o término da instalação.' }
+            elseif ($code -ne 0) { throw "Falha no instalador, código $code." }
         }
         $index = 0
+        $writer = $null
+        $guard = $null
+        $mutex = $null
+        $ownsMutex = $false
         try {
+            $guard = [IO.File]::Open("$state.lock",'OpenOrCreate','ReadWrite','None')
+            # Não anexar dados elevados a um nome preexistente numa pasta compartilhada.
+            if (Test-Path -LiteralPath $log) { $log = Join-Path $env:SystemRoot ("Temp\WinForge_Setup-" + [Guid]::NewGuid().ToString('N') + '.log') }
+            $writer = [IO.StreamWriter]::new([IO.File]::Open($log,'CreateNew','Write','Read'),[Text.Encoding]::UTF8)
+            $writer.AutoFlush = $true
+            Write-SetupLog "Plano $planId. Log em $log"
+            Write-SetupLog "Resumo dos aplicativos por usuário, se configurado: $env:SystemRoot\Temp\WinForge_Apps_Summary*.log"
+            $mutex = [Threading.Mutex]::new($false,'Local\WinForge-FirstSignIn-v1')
+            try { $ownsMutex = $mutex.WaitOne(60000) }
+            catch [Threading.AbandonedMutexException] {
+                $ownsMutex = $true
+                Write-SetupLog 'Uma operação do primeiro acesso foi interrompida. Confira o resumo de aplicativos.'
+            }
+            if (-not $ownsMutex) { throw 'Primeiro acesso ocupado por 60 s. Execute novamente WinForge.ps1 após concluir a outra operação.' }
+            if ($plan.TimeoutMinutes -lt 1 -or $plan.TimeoutMinutes -gt 360) { throw 'Prazo inválido.' }
             foreach ($item in $plan.Jobs) {
                 $index++
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                $done = "$state-$index.done"
+                if ([IO.File]::Exists($done) -and [IO.File]::ReadAllText($done) -eq $planId) {
+                    Write-SetupLog "Etapa $index já concluída."
+                    continue
+                }
                 $title = "[$index/$($plan.Jobs.Count)] $($item.Name)"
                 Write-SetupLog $title
                 if ($plan.Show) {
@@ -225,6 +287,7 @@ public static partial class Provision
                 $flags = [string]$item.Arguments
                 if ($item.Kind -eq 'power') {
                     Invoke-Installer (Join-Path $bin 'powercfg.exe') $flags
+                    [IO.File]::WriteAllText($done,$planId)
                     continue
                 }
                 if ($item.File -notmatch '\A[0-9]{3,}\.(exe|msi|msix|bat|ps1)\z') { throw 'Nome inválido no manifesto.' }
@@ -234,6 +297,7 @@ public static partial class Provision
                     throw 'A extensão do arquivo diverge do tipo de instalador.'
                 }
                 $source = Join-Path $apps $item.File
+                Assert-LocalPath $source
                 $handle = [IO.File]::OpenRead($source)
                 try {
                     if ((Get-FileHash -InputStream $handle -Algorithm SHA256).Hash -ne $item.Sha256) {
@@ -242,7 +306,7 @@ public static partial class Provision
                     switch ($item.Kind) {
                         'exe'  { Invoke-Installer $source $flags }
                         'msi'  { Invoke-Installer (Join-Path $bin 'msiexec.exe') ('/i "{0}" {1}' -f $source, $flags) }
-                        'msix' { Add-AppxPackage -Path $source -ErrorAction Stop }
+                        'msix' { Invoke-Installer $source '' $true }
                         'ps1'  { Invoke-Installer (Join-Path $bin 'WindowsPowerShell\v1.0\powershell.exe') ('-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}" {1}' -f $source, $flags) }
                         'bat'  { Invoke-Installer (Join-Path $bin 'cmd.exe') ('/d /s /c ""{0}" {1}"' -f $source, $flags) }
                         'directx' {
@@ -258,6 +322,21 @@ public static partial class Provision
                     }
                 }
                 finally { $handle.Dispose() }
+                [IO.File]::WriteAllText($done,$planId)
+            }
+            if ($plan.Cleanup) {
+                foreach ($item in $plan.Jobs) {
+                    if ($item.Kind -eq 'power') { continue }
+                    if ($item.File -notmatch '\A[0-9]{3,}\.(exe|msi|msix|bat|ps1)\z') { throw 'Nome inválido para limpeza.' }
+                    $source = Join-Path $apps $item.File
+                    if (-not [IO.File]::Exists($source)) { continue }
+                    Assert-LocalPath $source
+                    if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $item.Sha256) {
+                        throw "O arquivo $source mudou e foi preservado."
+                    }
+                    [IO.File]::Delete($source)
+                    Write-SetupLog "Cópia removida após verificação. $source"
+                }
             }
             if ($plan.Show) { Write-Progress -Activity 'WinForge Studio' -Completed }
             Write-SetupLog 'Fila concluída.'
@@ -265,6 +344,14 @@ public static partial class Provision
         } catch {
             Write-SetupLog ("Fila parada na etapa $index. " + $_.Exception.Message)
             exit 1
+        } finally {
+            try {
+                try { if ($ownsMutex) { $mutex.ReleaseMutex() } }
+                finally { if ($mutex) { $mutex.Dispose() } }
+            } finally {
+                try { if ($writer) { $writer.Dispose() } }
+                finally { if ($guard) { $guard.Dispose() } }
+            }
         }
         """;
 }

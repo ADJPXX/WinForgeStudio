@@ -8,6 +8,37 @@ namespace WinForge.UI;
 public interface IGuide { Help Help { get; } }
 public sealed record Section(string Name, string Icon, string Caption);
 
+public sealed class StartPin : ObservableObject, IGuide
+{
+    private readonly Choice owner;
+    private bool selected;
+    public string Id { get; }
+    public string Title { get; }
+    public Help Help => owner.Help;
+    public bool CanChange => !Selected || owner.Pins.Any(pin => pin != this && pin.Selected);
+    public bool Selected
+    {
+        get => selected;
+        set
+        {
+            if (CanChange && SetProperty(ref selected, value)) owner.PinsChanged();
+        }
+    }
+
+    internal StartPin(Choice owner, string id, string title)
+    {
+        this.owner = owner;
+        Id = id;
+        Title = title;
+        selected = id is "settings" or "explorer";
+    }
+
+    internal void Restore(string[]? pins) =>
+        SetProperty(ref selected, pins?.Contains(Id) ?? (Id is "settings" or "explorer"), nameof(Selected));
+
+    internal void Refresh() => OnPropertyChanged(nameof(CanChange));
+}
+
 public sealed partial class Choice : ObservableObject, IGuide
 {
     private readonly Action<Choice> changed;
@@ -25,7 +56,10 @@ public sealed partial class Choice : ObservableObject, IGuide
     public string Label => Group == "FirstSignIn" && Item is PackageDefinition app ? app.Title : Help.Title;
     public string[] Modes { get; } = ["Automático", "Manual", "Desativado"];
     public bool IsService => Item is TweakDefinition { Service: not null };
-    [ObservableProperty] private bool selected;
+    public IReadOnlyList<StartPin> Pins { get; } = [];
+    public bool HasPins => Pins.Count != 0;
+    public bool ShowPins => HasPins && Selected;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPins))] private bool selected;
     [ObservableProperty] private bool available = true;
     [ObservableProperty] private int mode = 2;
 
@@ -36,6 +70,32 @@ public sealed partial class Choice : ObservableObject, IGuide
         Group = group;
         Hint = hint;
         this.changed = changed;
+        if (item is TweakDefinition { Id: Catalog.PinsId })
+        {
+            Pins = Catalog.PinOptions.Select(p => new StartPin(this, p.Id, p.Title)).ToArray();
+            Hint = "Pro/Edu/Ent 24H2+ · substitui todos os fixados\nRequer KB5062660 ou posterior. Sem suporte no Windows 11 Home.";
+        }
+    }
+
+    internal string[]? CustomPins()
+    {
+        var ids = Pins.Where(pin => pin.Selected).Select(pin => pin.Id).ToArray();
+        return ids is ["settings", "explorer"] ? null : ids;
+    }
+
+    internal void RestorePins(string[]? pins)
+    {
+        foreach (var pin in Pins) pin.Restore(pins);
+        PinsChanged();
+    }
+
+    internal void PinsChanged()
+    {
+        Help = Catalog.WithStartPins((TweakDefinition)Item, CustomPins()).Help;
+        OnPropertyChanged(nameof(Help));
+        OnPropertyChanged(nameof(Label));
+        foreach (var pin in Pins) pin.Refresh();
+        changed(this);
     }
 
     partial void OnSelectedChanged(bool value) => changed(this);
@@ -95,7 +155,13 @@ public sealed partial class EditionRow(Edition edition) : ObservableObject, IGui
     public Edition Data => edition;
     public string Label => $"#{edition.Index}   {edition.Name}";
     public string Info => $"{edition.Architecture}   •   {edition.Version}   •   {edition.SizeBytes / (double)(1L << 30):N2} GiB";
-    public Help Help => Guide.Editions with { Technical = Guide.Editions.Technical + $"\n\n{Label}\n{Info}" };
+    public Help Help => Guide.Editions with
+    {
+        Technical = Guide.Editions.Technical + $"\n\n{Label}\n{Info}" +
+            (edition.EditionId.Length > 0 ? "\nEdição • " + edition.EditionId : "") +
+            (edition.Languages.Length > 0 ? "\nIdiomas • " + edition.Languages.Replace(";", ", ") : "") +
+            (edition.WimBootable is bool boot ? "\nWIM inicializável • " + (boot ? "sim" : "não") : "")
+    };
     [ObservableProperty] private bool keep;
     [ObservableProperty] private bool primary;
 }

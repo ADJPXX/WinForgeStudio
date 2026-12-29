@@ -41,8 +41,17 @@ public sealed partial class StudioViewModel : ObservableObject
     public string[] Categories { get; }
     public string[] Kinds { get; } = ["Todos os aplicativos", "Recursos opcionais", "Recursos sob demanda", "Pacotes do sistema",
         "Imagem e recursos", "Só no catálogo", "Iniciar e promoções", "Apps removíveis", "Apps do sistema", "Programas Win32",
-        "Só na imagem", "Atalhos e fixados", "Windows instalado"];
+        "Só na imagem", "Atalhos e fixados", "Windows instalado", "Primeiro acesso"];
     public Choice Compression { get; }
+    public Choice Split { get; }
+    public string[] Writers { get; } = ["Automático", "IMAPI2 do Windows", "Oscdimg do ADK"];
+    [ObservableProperty] private int writerIndex;
+    [ObservableProperty] private string volumeLabel = "WINFORGE";
+    partial void OnWriterIndexChanged(int value) => Product = PreviewText = null;
+    partial void OnVolumeLabelChanged(string value) => Product = PreviewText = null;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPreview))]
+    private string? previewText;
+    public bool HasPreview => PreviewText != null;
     public Choice Prompt { get; }
     public Choice Unlock { get; }
     private bool batch;
@@ -75,9 +84,12 @@ public sealed partial class StudioViewModel : ObservableObject
     public bool IsLoaded => Product != null;
     private int? ImageBuild => Version.TryParse(Primary?.Data.Version, out var version) && version.Build > 0
         ? version.Build : null;
-    public string CompatibilityNote => Inspector.HasMetadata && ImageBuild is int build &&
-        !Catalog.SupportsBuild(Inspector, build)
-        ? $"Fora da faixa prevista para a build {build}. A opção pode não existir ou ser ignorada." : "";
+    private bool Compatible(Help help) => Primary == null ||
+        Version.TryParse(Primary.Data.Version, out var version) &&
+        Catalog.SupportsBuild(help, version, string.IsNullOrWhiteSpace(Primary.Data.EditionId)
+            ? Primary.Data.Name : Primary.Data.EditionId);
+    public string CompatibilityNote => Inspector.HasMetadata && !Compatible(Inspector)
+        ? $"Suporte não confirmado em {Primary?.Data.Name} ({Primary?.Data.Version}). A opção pode não existir ou ser ignorada." : "";
     public bool OutsideSupport => CompatibilityNote.Length > 0;
     partial void OnInspectorChanged(Help value)
     {
@@ -97,6 +109,7 @@ public sealed partial class StudioViewModel : ObservableObject
         Tweaks = Catalog.Tweaks.Where(t => t.Service == null).Select(Make).ToList();
         Categories = ["Todas as categorias", .. Tweaks.Select(t => t.Group).Distinct()];
         oneDrive = Tweaks.Single(c => c.Help.Id == "priv-remove-onedrive");
+        OneDriveFolders = Tweaks.Single(c => c.Help.Id == "priv-block-onedrive-folder-move");
         appSettings = new[] { "ui-minimal-start-pins", "priv-reduce-promoted-apps", "priv-disable-consumer-experiences" }
             .Select(id => Tweaks.Single(c => c.Help.Id == id)).ToArray();
         firstSignIn = AppExclusions.Options.Select(NewExclusion).ToArray();
@@ -105,6 +118,7 @@ public sealed partial class StudioViewModel : ObservableObject
             $"Referência • {p.Subcategory} • sem detecção confirmada", Changed) { Available = false }).ToArray();
         Services = Catalog.Tweaks.Where(t => t.Service != null).Select(Make).ToList();
         Compression = new("esd", Guide.Esd, "Saída", "install.wim → install.esd", Changed);
+        Split = new("swm", Guide.Split, "Saída", "ISO • Dividir WIM acima do limite do FAT32", Changed);
         Prompt = new("noprompt", Guide.NoPrompt, "Saída", "Somente para UEFI", Changed);
         Unlock = new("packages", Guide.Packages, "Proteção", "Acesso avançado nesta sessão", Changed);
         Presets = Catalog.Presets.Select(p =>
@@ -124,9 +138,11 @@ public sealed partial class StudioViewModel : ObservableObject
     private void SetOptions(SetupOptions options)
     {
         setup = options;
+        Log.SetPasswordMask(options.Password);
         fields = typeof(SetupOptions).GetProperties().Select(p =>
             new Field(setup, p, Provision.Options[p.Name], f =>
             {
+                if (f.Secret) Log.SetPasswordMask(setup.Password);
                 if (f.Key is nameof(SetupOptions.DiskNumber) or nameof(SetupOptions.Partition))
                     fields.Single(d => d.Key == nameof(SetupOptions.ConfirmErase)).Text = "";
                 Inspector = f.Help;
@@ -170,7 +186,7 @@ public sealed partial class StudioViewModel : ObservableObject
             RiskIndex = 0;
             Inspector = InstalledGuide;
         }
-        else Inspector = value == Promotions ? Guide.Promotions : Guide.Inventory;
+        else Inspector = value is Promotions or FirstAccess ? Guide.Promotions : Guide.Inventory;
         EnsureAppsVisible();
     }
     partial void OnPrimaryChanged(EditionRow? value)
@@ -231,7 +247,7 @@ public sealed partial class StudioViewModel : ObservableObject
         List<ResultRow> rows = [];
         void Add(Help help, int page) => rows.Add(new(help, page, Nav[page].Name));
         foreach (var row in profileApps.Where(c => !selected || c.Selected))
-            rows.Add(new(row.Help, 1, "Do JSON • remoção a conferir na imagem"));
+            rows.Add(new(row.Help, 1, "Do JSON • alteração a conferir na imagem"));
         foreach (var entry in Components.Concat(Tweaks).Concat(Services).Where(c => !selected || c.Selected))
         {
             if (appSettings.Contains(entry)) rows.Add(new(entry.Help, 1, "Iniciar e promoções"));
@@ -250,6 +266,7 @@ public sealed partial class StudioViewModel : ObservableObject
             Technical = Guide.Payload.Technical.Replace("<pasta>", FeatureSource ?? "<pasta>")
         }, 1);
         if (!selected || Compression.Selected) Add(Compression.Help, 8);
+        if (!selected || Split.Selected) Add(Split.Help, 8);
         if (!selected || Prompt.Selected) Add(Prompt.Help, 8);
         if (!selected)
         {
@@ -261,6 +278,9 @@ public sealed partial class StudioViewModel : ObservableObject
             for (var i = 0; i < Nav.Length; i++) Add(Guide.Sections[i], i);
             Add(Guide.Updates, 6); Add(Guide.Boot, 0); Add(Guide.Editions, 0); Add(Guide.Packages, 1); Add(Guide.Recovery, 0);
             Add(Guide.AutoRecovery, 0);
+            Add(Guide.Residues, 0);
+            Add(Guide.Workspace, 0);
+            Add(Guide.IsoWriterOptions, 8);
         }
         return rows;
     }
@@ -270,6 +290,10 @@ public sealed partial class StudioViewModel : ObservableObject
     // Cabeçalho e alterações rolam juntos. O painel virtualizado só materializa o que está à vista.
     public object[] ReviewItems => [this, .. Review];
     public string CountText => Review.Count == 1 ? "1 alteração" : $"{Review.Count} alterações";
+    private Edition[] OrderedEditions() => Primary is null ? [] :
+        [Primary.Data, .. Editions.Where(e => e.Keep && e != Primary).Select(e => e.Data)];
+    public bool HasEditionNotice => Primary != null && Editions.Any(e => e.Keep && e != Primary);
+    public string EditionNotice => StudioSession.EditionScope(OrderedEditions(), HasIso, setup.Partition);
     public string Summary => Primary == null ? "Abra uma imagem para habilitar a exportação." :
         $"{Primary.Label}   •   {Editions.Count(e => e.Keep)} edição(ões) na saída\n" +
         $"{Review.Count} alterações   •   {Review.Count(c => c.Help.Risk == Risk.Advanced)} avançadas   •   {Queue.Count} programa(s)";
@@ -296,6 +320,16 @@ public sealed partial class StudioViewModel : ObservableObject
             return results = exact;
         }
     }
+    private const string PasswordNotice = "A senha ficará em texto claro no autounattend.xml da ISO. Use uma senha temporária e proteja a mídia.";
+    public string SetupNotice
+    {
+        get
+        {
+            string advice = SetupCompatibility.OobeAdvice(Primary?.Data, setup);
+            if (setup.OmitLocalPassword || (setup.Password.Length == 0 && setup.UserName.Length == 0)) return advice;
+            return advice.Length == 0 ? PasswordNotice : PasswordNotice + "\n" + advice;
+        }
+    }
     public string Xml
     {
         get
@@ -303,14 +337,15 @@ public sealed partial class StudioViewModel : ObservableObject
             bool hasQueue = HasQueue || Tweaks.Any(t => t.Selected && t.Item is TweakDefinition { Command: not null });
             try
             {
-                var xml = Provision.Xml(setup, Primary?.Data.Architecture ?? "x64", hasQueue);
+                var xml = Provision.Xml(setup, Primary?.Data.Architecture ?? "x64", hasQueue, preview: true);
                 return xml.Length == 0 ? "<!-- Nenhuma resposta configurada. O XML será omitido. -->" : xml;
             }
-            catch (Exception ex) { return "Confira os valores. " + ex.Message; }
+            catch (Exception ex) { return "Confira os valores. " + Log.Redact(ex.Message); }
         }
     }
     private void Refresh()
     {
+        PreviewText = null;
         searchRows = null;
         results = null;
         review = null;
@@ -318,7 +353,8 @@ public sealed partial class StudioViewModel : ObservableObject
         foreach (string name in new[] { nameof(HasSource), nameof(NeedsSource), nameof(IsStart), nameof(HasIso), nameof(FileLabel), nameof(SourceTitle),
             nameof(SourceInfo), nameof(SourceButton),
             nameof(Review), nameof(ReviewItems), nameof(CountText), nameof(Summary), nameof(HasPendingRemovals), nameof(PendingNotice),
-            nameof(HasQueue), nameof(HasIntegrations), nameof(Xml),
+            nameof(HasOneDriveNotice), nameof(OneDriveNotice), nameof(HasEditionNotice), nameof(EditionNotice),
+            nameof(HasQueue), nameof(HasIntegrations), nameof(Xml), nameof(SetupNotice),
             nameof(Results) }) OnPropertyChanged(name);
     }
 

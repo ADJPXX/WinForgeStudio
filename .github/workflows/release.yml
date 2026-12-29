@@ -6,6 +6,10 @@ on:
 permissions:
   contents: write
 
+env:
+  DOTNET_VERSION: '8.0.x'
+  DOTNET_SDK_VERSION: '10.0.x'
+
 jobs:
   build:
     runs-on: windows-latest
@@ -15,14 +19,29 @@ jobs:
       - name: Clonar repositório
         uses: actions/checkout@v4
 
-      - name: Instalar .NET
+      - name: Instalar .NET 8 e 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            ${{ env.DOTNET_VERSION }}
+            ${{ env.DOTNET_SDK_VERSION }}
 
       - name: Compilar, testar e calcular SHA-256
         shell: pwsh
         run: ./build.ps1 -Configuration Release -Output ./publish
+
+      - name: Conferir SHA-256 antes da publicação
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = './publish/WinForge.Studio.exe'
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          foreach ($file in @("$exe.sha256", './publish/SHA256SUMS.txt')) {
+            $lines = @(Get-Content -LiteralPath $file -Encoding Ascii)
+            if ($lines.Count -ne 1 -or $lines[0] -cne "$digest  WinForge.Studio.exe") {
+              throw "O SHA-256 ou nome do executável diverge em $file."
+            }
+          }
 
       - name: Criar Release
         uses: softprops/action-gh-release@v2
@@ -34,3 +53,4 @@ jobs:
           files: |
             publish/WinForge.Studio.exe
             publish/WinForge.Studio.exe.sha256
+            publish/SHA256SUMS.txt

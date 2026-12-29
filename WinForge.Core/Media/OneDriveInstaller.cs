@@ -116,6 +116,11 @@ internal static class OneDriveInstaller
             throw new InvalidDataException("Pasta de trabalho inválida para a remoção do OneDrive.");
         WimMountManager.ValidateMount(workspace, mount);
         engine?.RequireActiveMount(mount);
+        void Report(string message)
+        {
+            try { progress.Report(new("OneDrive", message)); }
+            catch (Exception error) { System.Diagnostics.Trace.TraceWarning("Progresso do OneDrive indisponível. {0}", error); }
+        }
         foreach (var folder in new[] { "System32", "SysWOW64" })
         {
             string relative = $@"Windows\{folder}\OneDriveSetup.exe";
@@ -127,13 +132,13 @@ internal static class OneDriveInstaller
                     ct.ThrowIfCancellationRequested();
                     string path = OfflineRegistry.VerifiedPath(mount, relative);
                     if (!Present(path)) return;
-                    progress.Report(new("OneDrive", $"Removendo {folder}\\OneDriveSetup.exe da imagem."));
+                    Report($"Removendo {folder}\\OneDriveSetup.exe da imagem.");
                     SafeFileHandle handle;
                     try { handle = Open(path); }
                     catch (IOException ex) when ((ex.HResult & 0xffff) == AccessDenied && engine != null)
                     {
                         engine.RequireActiveMount(mount);
-                        progress.Report(new("OneDrive", "Arquivo protegido. Usando restauração somente na cópia offline."));
+                        Report("Arquivo protegido. Usando restauração somente na cópia offline.");
                         handle = OpenProtected(OfflineRegistry.VerifiedPath(mount, relative));
                     }
                     using (handle) DeleteEntry(handle, path, ct);
@@ -146,7 +151,7 @@ internal static class OneDriveInstaller
                 throw new IOException($"Não foi possível remover {relative} da imagem. " +
                     "A geração foi interrompida para evitar uma remoção incompleta do OneDrive. " + ex.Message, ex);
             }
-            if (removed) progress.Report(new("OneDrive", $"Instalador removido de {folder}."));
+            Report(removed ? $"Instalador removido de {folder}." : $"Instalador ausente em {folder}.");
         }
     }
 }

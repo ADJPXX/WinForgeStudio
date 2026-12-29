@@ -1,5 +1,6 @@
 using System.Text;
 using WinForge.Core;
+using WinForge.KnowledgeBase;
 
 namespace WinForge.Tests;
 
@@ -15,6 +16,25 @@ public sealed class DesktopInventoryTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, bytes);
         return path;
+    }
+
+    [Fact]
+    public void DryRunReadsActualValuesWithoutExpandingVariablesAndClosesTheFile()
+    {
+        var bytes = new Sample().Build();
+        string path = Save(bytes);
+        const string key = @"Microsoft\Windows\CurrentVersion\Uninstall\Editor";
+        Edit[] edits = [new(Hive.Software, key, "Publisher", "novo"), new(Hive.Software, key, "Ausente", 1)];
+        var result = DesktopInventory.Compare(mount, edits, default).ToArray();
+        Assert.Contains("%USERNAME%", result[0]);
+        Assert.Contains("novo", result[0]);
+        Assert.Contains("Antes • ausente", result[1]);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        bytes[4]++;
+        File.WriteAllBytes(path, bytes);
+        Assert.Throws<InvalidDataException>(() => DesktopInventory.Compare(mount, edits, default).ToArray());
+        using var exclusive = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(bytes.Length, exclusive.Length);
     }
 
     [Fact]

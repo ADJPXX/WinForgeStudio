@@ -33,7 +33,8 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
     internal static ImageAppInventory Read(string mount, string listing, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var (apps, warning) = DismFormat.ProvisionedApps(listing);
+        // A inspeção pode aproveitar um inventário parcial. A manutenção exige o rodapé do DISM.
+        var (apps, warning) = DismFormat.ProvisionedApps(listing, requireComplete: false);
         var warnings = new List<string>();
         if (warning != null) warnings.Add(warning);
         List<string> installers = [];
@@ -112,14 +113,20 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
                     detected.Add(id);
                     seen.Add(family);
                 }
-                catch (FileNotFoundException) when (system) { /* Nem toda pasta do sistema é um pacote. */ }
+                catch (FileNotFoundException ex) when (system)
+                {
+                    System.Diagnostics.Trace.TraceInformation("Pasta de sistema sem manifesto. {0}", ex.Message);
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
                 {
                     skipped++;
                 }
             }
         }
-        catch (DirectoryNotFoundException) { /* A edição pode não ter esta pasta. */ }
+        catch (DirectoryNotFoundException ex)
+        {
+            System.Diagnostics.Trace.TraceInformation("Pasta de aplicativos ausente na edição. {0}", ex.Message);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             warnings.Add($"Não foi possível consultar a pasta {relative} da imagem. {ex.Message}");
