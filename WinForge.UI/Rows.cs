@@ -56,7 +56,7 @@ public sealed partial class Choice : ObservableObject, IGuide
     public string Label => Group == "FirstSignIn" && Item is PackageDefinition app ? app.Title : Help.Title;
     public string[] Modes { get; } = ["Automático", "Manual", "Desativado"];
     public bool IsService => Item is TweakDefinition { Service: not null };
-    public IReadOnlyList<StartPin> Pins { get; } = [];
+    public IReadOnlyList<StartPin> Pins { get; private set; } = [];
     public bool HasPins => Pins.Count != 0;
     public bool ShowPins => HasPins && Selected;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowPins))] private bool selected;
@@ -85,7 +85,11 @@ public sealed partial class Choice : ObservableObject, IGuide
 
     internal void RestorePins(string[]? pins)
     {
+        var byId = Pins.ToDictionary(pin => pin.Id);
+        var order = (pins ?? []).Concat(Catalog.PinOptions.Select(option => option.Id)).Distinct();
+        Pins = order.Select(id => byId[id]).ToArray();
         foreach (var pin in Pins) pin.Restore(pins);
+        OnPropertyChanged(nameof(Pins));
         PinsChanged();
     }
 

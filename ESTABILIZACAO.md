@@ -2,19 +2,19 @@
 
 ## Matriz atual
 
-**29/12/2026.** A [validação](VALIDACAO.md#estado-atual) identifica o pacote e os testes. O [relatório dos lotes 5 a 7](docs/REVISAO-5-7.md) antecede a correção de boot e o [laboratório em Hyper-V](docs/HOMOLOGACAO.md). Os resultados se limitam aos cenários indicados.
+**30/12/2026.** A [validação](VALIDACAO.md#estado-atual) identifica o pacote e os testes. O [relatório dos lotes 5 a 7](docs/REVISAO-5-7.md) antecede a correção de boot e o [laboratório em Hyper-V](docs/HOMOLOGACAO.md). As evidências de instalação e boot em VM correspondem à publicação anterior, de hash iniciado em `BDE8169`. A revisão `DE25D66` foi verificada por automação, processos locais e ISOs sintéticas gravadas com IMAPI2. Ainda falta repetir os cenários de VM com esse executável.
 
 | Área | Estado | Evidência e limite |
 | --- | --- | --- |
 | A • Imagem | [INCOMPLETO / PARCIAL / COM BUG] | Abertura, seleção de edições, montagem, cancelamento, commit e recuperação reais. A consulta Cloud Files bloqueou a pasta NTFS personalizada. Conversão ESD não ensaiada nesta mídia. |
 | B • Aplicativos | [INCOMPLETO / PARCIAL / COM BUG] | Remoção do OneDriveSetup protegido e políticas verificadas. Sete famílias ausentes, inclusive após reinício com internet. Falta ensaio de exclusão de uma família inicialmente presente. |
-| C • Programas | [FUNCIONA E VERIFICADO] | Script e MSI instalados por FirstLogonCommands e SetupComplete em ensaios separados. PowerShell 7.6.11 executado. Outros instaladores e provedores de download exigem testes próprios. |
-| D • Instalação | [FUNCIONA E VERIFICADO] | Pro 26300.9457 com conta local e OOBE com e sem rede. WinRE iniciou sem DVD após o plano GPT automático. Sem extrapolar para outras builds. |
+| C • Programas | [IMPLEMENTADO MAS NÃO VALIDADO EM ISO REAL] | O leitor da fila validou o hash do manifesto, a retomada e o tratamento de falha no log secundário em PowerShell isolado. Na versão anterior, script e MSI foram instalados por FirstLogonCommands e SetupComplete em ensaios separados. PowerShell 7.6.11 executado. Outros instaladores e provedores de download exigem testes próprios. |
+| D • Instalação | [IMPLEMENTADO MAS NÃO VALIDADO EM ISO REAL] | A preservação das opções confirmadas foi testada em automação. A VM anterior usou Pro 26300.9457 com conta local e OOBE com e sem rede. WinRE iniciou sem DVD após o plano GPT automático. Sem extrapolar para outras builds. |
 | E • Registro e serviços | [INCOMPLETO / PARCIAL / COM BUG] | Políticas do OneDrive e de conteúdo conferidas antes e após o primeiro acesso e reinício. Os demais ajustes e serviços exigem validação individual. |
 | F • Drivers e atualizações | [INCOMPLETO / PARCIAL / COM BUG] | Sem ensaio de assinatura, arquitetura, dependências, ordem e aplicabilidade de cada pacote na imagem de destino. |
-| G • Perfis e mídia | [INCOMPLETO / PARCIAL / COM BUG] | Perfil de seis apps, IMAPI2, dois índices, SWM e inicialização em VM verificados. A mídia manual iniciou o Windows Setup em português em BIOS legado e em UEFI com Secure Boot. Foram duas instalações completas em UEFI. O ensaio em BIOS terminou na seleção de idioma. Oscdimg indisponível na VM de manutenção. |
+| G • Perfis e mídia | [INCOMPLETO / PARCIAL / COM BUG] | Na revisão atual, os testes cobriram preservação do JSON, integridade da fila na UDF e gravação sintética acima de 8 GiB. No laboratório anterior foram verificados o perfil de seis apps, IMAPI2, dois índices, SWM e inicialização em VM. A mídia manual iniciou o Windows Setup em português em BIOS legado e em UEFI com Secure Boot. Foram duas instalações completas em UEFI. O ensaio em BIOS terminou na seleção de idioma. Oscdimg indisponível na VM de manutenção. |
 | Inspetor e interface | [INCOMPLETO / PARCIAL / COM BUG] | Comandos, avisos e prévia cobertos por testes. Falta avaliação interativa de F1, DPI, teclado e fluidez nos monitores de destino. |
-| Publicação local | [FUNCIONA E VERIFICADO] | SDK 10.0.404, suíte .NET 8.0.34 autocontida, 1.380 testes aprovados e duas somas conferidas. |
+| Publicação local | [FUNCIONA E VERIFICADO] | SDK 10.0.404, suíte .NET 8.0.34 autocontida, 1.410 testes aprovados nas duas execuções finais e duas somas conferidas. |
 | CI e distribuição | [INCOMPLETO / PARCIAL / COM BUG] | Configuração alinhada ao build local. O workflow manual e os anexos remotos ainda não foram executados nesta revisão. |
 
 ### Decisões preservadas

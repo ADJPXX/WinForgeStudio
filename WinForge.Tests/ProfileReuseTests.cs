@@ -41,6 +41,22 @@ public sealed class ProfileReuseTests
     private static readonly Edition Setup = new(2, "Windows Setup", Pro.Version, "x64", 450);
     private const string Copilot = "Microsoft.Copilot_1.0.0.0_neutral_~_8wekyb3d8bbwe";
     private const string Updated = "Microsoft.Copilot_2.0.0.0_neutral_~_8wekyb3d8bbwe";
+    [Fact]
+    public void ComponentActionMustBeExplicitInBothProfileVersions()
+    {
+        foreach (int version in new[] { 1, 2 })
+        {
+            string partial = $$"""{"Version":{{version}},"Components":[{"Kind":"Feature","Name":"NetFx3"}]}""";
+            var error = Assert.Throws<InvalidDataException>(() => StudioProfile.Load(partial));
+            Assert.Contains("Enable", error.Message);
+            foreach (bool enable in new[] { false, true })
+            {
+                var valid = new StudioProfile { Version = version, Components = [new("Feature", "NetFx3", enable)] };
+                Assert.Equal(enable, Assert.Single(StudioProfile.Load(valid.Save()).Components).Enable);
+            }
+        }
+    }
+
     private static Component App(string name) => new("Appx", name, "Provisioned", false, "");
 
     [Theory]

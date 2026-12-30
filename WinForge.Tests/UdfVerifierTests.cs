@@ -69,7 +69,8 @@ public sealed class UdfVerifierTests : IDisposable
         Add(@"sources\boot.wim", 16);
         Add(@"sources\install.wim", 33);
         for (int i = 0; i < 50; i++) Add($@"sources\Conteúdo adicional {i}.txt", 1);
-        string[] critical = ["bootmgr", "bootmgr.efi", @"boot\BCD", @"efi\boot\BOOTX64.EFI", @"efi\microsoft\boot\BCD"];
+        string[] critical = ["bootmgr", "bootmgr.efi", @"boot\BCD", @"boot\boot.sdi", @"boot\bootfix.bin",
+            @"efi\boot\BOOTX64.EFI", @"efi\microsoft\boot\BCD", "setup.exe", @"sources\setup.exe"];
         foreach (var path in critical) Add(path);
         var data = await WriteAsync();
         using var iso = new MemoryStream(data, writable: false);
@@ -86,6 +87,64 @@ public sealed class UdfVerifierTests : IDisposable
         }
         Add(@"efi\boot\bootia32.efi");
         Assert.Throws<InvalidDataException>(() => UdfVerifier.Verify(iso, Media, messages.Add, default));
+    }
+
+    [Fact]
+    public async Task ChecksGeneratedAutomationAndPayloadWithoutLoggingSensitiveDigests()
+    {
+        Add(@"sources\boot.wim");
+        Add(@"sources\install.wim");
+        string installer = Path.Combine(folder.FullName, "Local inerte.msi");
+        await File.WriteAllBytesAsync(installer, RandomNumberGenerator.GetBytes(4097));
+        var app = await Provision.LocalAsync(installer, default);
+        var setup = new SetupOptions { SetupComplete = true, ShowProgress = false,
+            UserName = "Laboratorio", Password = "Amostra-UDF-426!" };
+        await Provision.WriteAsync(Media, setup, "x64", [app], [], new Progress<string>(), default);
+        const string scripts = @"sources\$OEM$\$$\Setup\Scripts\";
+        string[] automation = ["autounattend.xml", scripts + "WinForge.json", scripts + "WinForge.ps1",
+            scripts + "SetupComplete.cmd", @"sources\$OEM$\$1\Setup\Apps\001.msi"];
+        using var iso = new MemoryStream(await WriteAsync(), writable: false);
+        var messages = new List<string>();
+        UdfVerifier.Verify(iso, Media, messages.Add, default);
+        foreach (var path in automation)
+        {
+            string file = Path.Combine(Media, path);
+            var original = await File.ReadAllBytesAsync(file);
+            if (path.EndsWith(".xml") || path.EndsWith(".json") || path.EndsWith(".ps1"))
+            {
+                string digest = Convert.ToHexString(SHA256.HashData(original));
+                Assert.DoesNotContain(messages, line => line.Contains(digest, StringComparison.OrdinalIgnoreCase));
+            }
+            // Altera só um byte da referência para também testar dados embutidos no descritor UDF.
+            var changed = original.ToArray();
+            changed[^1] ^= 1;
+            await File.WriteAllBytesAsync(file, changed);
+            var error = Assert.Throws<InvalidDataException>(() => UdfVerifier.Verify(iso, Media, messages.Add, default));
+            Assert.Contains(path, error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("SHA-256", error.Message);
+            await File.WriteAllBytesAsync(file, original);
+        }
+        Assert.DoesNotContain(messages, line => line.Contains(setup.Password));
+        UdfVerifier.Verify(iso, Media, messages.Add, default);
+    }
+
+    [Fact]
+    public async Task RejectsUnexpectedAnswerFileAndMissingInstallerInRecordedTree()
+    {
+        Add(@"sources\boot.wim");
+        Add(@"sources\install.wim");
+        const string answer = @"sources\$OEM$\$$\Panther\Unattend\unattend.xml";
+        var bytes = Add(answer, 150);
+        using var iso = new MemoryStream(await WriteAsync(), writable: false);
+        var messages = new List<string>();
+        var path = Path.Combine(Media, answer);
+        File.Delete(path);
+        var extra = Assert.Throws<InvalidDataException>(() => UdfVerifier.Verify(iso, Media, messages.Add, default));
+        Assert.Contains("unattend.xml", extra.Message, StringComparison.OrdinalIgnoreCase);
+        await File.WriteAllBytesAsync(path, bytes);
+        Add(@"sources\$OEM$\$1\Setup\Apps\1000.ps1");
+        var missing = Assert.Throws<InvalidDataException>(() => UdfVerifier.Verify(iso, Media, messages.Add, default));
+        Assert.Contains("1000.ps1", missing.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

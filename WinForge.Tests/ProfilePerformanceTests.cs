@@ -28,6 +28,57 @@ public sealed class ProfilePerformanceTests : IDisposable
         Assert.Contains(file.Source, Assert.Single(absent.Warnings));
     }
 
+    [Fact]
+    public async Task PreviewRechecksTheFileOnNextLoadAndKeepsPerReferenceValidation()
+    {
+        var local = await CreateInstallerAsync();
+        var profile = new StudioProfile
+        {
+            Apps = [local, local with { Sha256 = "inválido" }, local with { Arguments = "/quiet", Sha256 = new string('B', 64) }]
+        };
+        var preview = profile.PreviewApps(default);
+        Assert.Single(preview.Warnings);
+        Assert.Equal(new[] { "/S", "/quiet" }, preview.Apps.Select(app => app.Arguments));
+        Assert.Equal(new string('B', 64), preview.Apps[1].Sha256);
+        await File.WriteAllBytesAsync(local.Source, []);
+        Assert.Empty(profile.PreviewApps(default).Apps);
+        Assert.ThrowsAny<OperationCanceledException>(() => new StudioProfile().PreviewApps(new CancellationToken(true)));
+    }
+
+    [Fact]
+    public void OperationKeepsConfirmedDiskAndIndependentCopiesOfProfileCollections()
+    {
+        var edition = new ProfileEdition("Windows 11 Pro", "x64", "10.0.26100.1");
+        var original = new StudioProfile
+        {
+            Image = new(edition, [edition], null),
+            Setup = new() { Partition = true, DiskNumber = "0", ConfirmErase = "APAGAR 0", Password = "exemplo-privado" },
+            Tweaks = new() { ["ui-minimal-start-pins"] = 0 }, StartPins = ["store"],
+            Components = [new("Feature", "NetFx3", true)],
+            Apps = [new("winget:7zip.7zip", "", "/S")], FirstSignInApps = ["appx-whatsapp"]
+        };
+        var frozen = original.CaptureOperation();
+        original.Setup.DiskNumber = "2";
+        original.Setup.Password = "";
+        original.Image.Retained[0] = edition with { Name = "Home" };
+        original.StartPins[0] = "calculator";
+        original.FirstSignInApps.Clear();
+        original.Components.Clear();
+        original.Apps.Clear();
+        original.Tweaks.Clear();
+        Assert.Equal("0", frozen.Setup.DiskNumber);
+        Assert.Equal("APAGAR 0", frozen.Setup.ConfirmErase);
+        Assert.Equal("exemplo-privado", frozen.Setup.Password);
+        Assert.Equal(edition, Assert.Single(frozen.Image!.Retained));
+        Assert.Equal("store", Assert.Single(frozen.StartPins!));
+        Assert.Single(frozen.FirstSignInApps);
+        Assert.Single(frozen.Apps);
+        Assert.Single(frozen.Components);
+        string exported = frozen.Save();
+        Assert.DoesNotContain("APAGAR", exported);
+        Assert.DoesNotContain("exemplo-privado", exported);
+    }
+
     private async Task<AppReference> CreateInstallerAsync()
     {
         var path = Path.Combine(root.FullName, "exemplo.exe");

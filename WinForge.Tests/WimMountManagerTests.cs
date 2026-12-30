@@ -578,15 +578,17 @@ public sealed class WimMountManagerTests : IDisposable
         before = args =>
         {
             Assert.Equal("/Get-MountedImageInfo", args[0]);
-            Assert.True(File.Exists(Journal));
-            Assert.True(Directory.Exists(record.Mount));
+            // As duas primeiras consultas isolam a pasta. A terceira protege edit.wim.
+            Assert.Equal(calls.Count <= 2, File.Exists(Journal));
+            Assert.Equal(calls.Count <= 2, Directory.Exists(record.Mount));
         };
         await manager.RecoverAsync(workspace, default, allowGlobalCleanup);
-        Assert.Equal(2, calls.Count);
+        Assert.Equal(3, calls.Count);
         Assert.Empty(Changes);
         before = null;
         await manager.RecoverAsync(workspace, default, allowGlobalCleanup);
-        Assert.Equal(2, calls.Count);
+        Assert.Equal(4, calls.Count);
+        Assert.Empty(Changes);
         AssertIsolatedResidue();
     }
 
@@ -785,7 +787,12 @@ public sealed class WimMountManagerTests : IDisposable
         Assert.Empty(calls);
         Assert.True(File.Exists(Journal));
         before = args => { if (args[0] == "/Remount-Image") cancel.Cancel(); };
-        await manager.RecoverAsync(workspace, cancel.Token);
+        // O descarte termina sem interrupção. A consulta separada que autoriza
+        // apagar os outros arquivos da sessão deve respeitar o cancelamento.
+        var stopped = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.RecoverAsync(workspace, cancel.Token));
+        Assert.Equal(cancel.Token, stopped.CancellationToken);
+        Assert.True(File.Exists(record.Image));
+        Assert.False(Directory.Exists(record.Mount));
         Assert.True(cancel.IsCancellationRequested);
         Assert.Equal(new[] { "/Remount-Image", "/Unmount-Image" }, Changes);
         Assert.All(calls.Skip(1), c => Assert.False(c.Token.CanBeCanceled));
@@ -801,6 +808,36 @@ public sealed class WimMountManagerTests : IDisposable
         await manager.RecoverAsync(workspace, default);
         Assert.Equal(new[] { "/Unmount-Image", "/Unmount-Image" }, Changes);
         Assert.False(File.Exists(Journal));
+    }
+
+    [Fact]
+    public async Task ForeignMountWithUnexpectedNameInsideWorkspacePreventsRecursiveCleanup()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(workspace, "outra pasta")).FullName;
+        string sentinel = Path.Combine(folder, "intacto");
+        File.WriteAllText(sentinel, "conteúdo");
+        inventory.Add(Other with { Mount = folder });
+        await using var session = Session();
+        await Assert.ThrowsAsync<AggregateException>(() => session.RecoverOrphansAsync(default));
+        Assert.Equal(MountCheck.Pending, session.Recovery.LastCheck);
+        Assert.Equal("conteúdo", File.ReadAllText(sentinel));
+        Assert.Empty(Changes);
+        Assert.True(File.Exists(Marker));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task JournalWithoutValidMarkerCannotBeReportedAsClean(bool directory)
+    {
+        Save();
+        File.Delete(Marker);
+        if (directory) Directory.CreateDirectory(Marker);
+        await using var session = Session();
+        await Assert.ThrowsAsync<AggregateException>(() => session.RecoverOrphansAsync(default));
+        Assert.Equal(MountCheck.Pending, session.Recovery.LastCheck);
+        Assert.True(File.Exists(Journal));
+        Assert.Empty(calls);
     }
 
     private StudioSession Session() => new(new Progress<MediaProgress>(),
@@ -859,7 +896,14 @@ public sealed class WimMountManagerTests : IDisposable
 
     public void Dispose()
     {
-        // Só há arquivos de teste e no máximo um subdiretório reservado por esta instância.
+        // Somente as pastas e os arquivos reservados por esta instância.
+        if (Directory.Exists(Marker)) Directory.Delete(Marker, false);
+        string foreign = Path.Combine(workspace, "outra pasta");
+        if (Directory.Exists(foreign))
+        {
+            File.Delete(Path.Combine(foreign, "intacto"));
+            Directory.Delete(foreign, false);
+        }
         if (Directory.Exists(record.Mount))
         {
             foreach (string file in Directory.GetFiles(record.Mount)) File.Delete(file);

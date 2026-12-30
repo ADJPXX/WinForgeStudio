@@ -10,6 +10,11 @@ internal sealed class AppxQueryException(string message, int exitCode = -1) : Di
 public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
     IReadOnlyList<string> OneDriveInstallers, string? Warning = null)
 {
+    // Um aviso do inventário Win32 ou do Iniciar não invalida a listagem Appx.
+    // Sem origem identificada, não inferir ausência a partir de uma leitura parcial.
+    public bool AppxIncomplete { get; init; } = Warning != null;
+    public bool StagedIncomplete { get; init; } = Warning != null;
+
     public IReadOnlyList<string> StagedApps { get; init; } = [];
     public IReadOnlyList<string> SystemApps { get; init; } = [];
     public IReadOnlyList<DesktopApp> DesktopApps { get; init; } = [];
@@ -27,14 +32,14 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
             var files = Read(mount, "", ct);
             return files with { Warning = ex.Message + " " + files.Warning };
         }
-        return Read(mount, listing, ct);
+        return Read(mount, listing, ct, requireComplete: true);
     }
 
-    internal static ImageAppInventory Read(string mount, string listing, CancellationToken ct)
+    internal static ImageAppInventory Read(string mount, string listing, CancellationToken ct, bool requireComplete = false)
     {
         ct.ThrowIfCancellationRequested();
-        // A inspeção pode aproveitar um inventário parcial. A manutenção exige o rodapé do DISM.
-        var (apps, warning) = DismFormat.ProvisionedApps(listing, requireComplete: false);
+        // Conservar os itens reconhecidos, mas sinalizar se a consulta real foi truncada.
+        var (apps, warning) = DismFormat.ProvisionedApps(listing, requireComplete);
         var warnings = new List<string>();
         if (warning != null) warnings.Add(warning);
         List<string> installers = [];
@@ -58,6 +63,7 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
         ct.ThrowIfCancellationRequested();
         return manifests with
         {
+            AppxIncomplete = warning != null,
             OneDriveInstallers = installers,
             Warning = warnings.Count == 0 ? null : string.Join(" ", warnings),
             DesktopApps = desktop,
@@ -71,8 +77,9 @@ public sealed record ImageAppInventory(IReadOnlyList<Component> Apps,
         // Um bundle neutro pode ter arquivos por arquitetura. Deduplicar por família e publicador.
         var seen = apps.Select(a => Family(a.Name.Split('_'))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var system = FindManifests(mount, true, seen, warnings, ct);
+        int before = warnings.Count;
         var staged = FindManifests(mount, false, seen, warnings, ct);
-        return new(apps, []) { StagedApps = staged, SystemApps = system };
+        return new(apps, []) { StagedApps = staged, SystemApps = system, StagedIncomplete = warnings.Count != before };
     }
 
     private static readonly Regex SystemFolder = new(

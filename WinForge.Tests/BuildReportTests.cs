@@ -80,6 +80,38 @@ public sealed class BuildReportTests : IDisposable
         Assert.Empty(data.GetProperty("Queue").EnumerateArray());
     }
 
+    [Fact]
+    public async Task FinalInventoryCatchesReenabledParentAndSeparatesPendingBootFromVerifiedChanges()
+    {
+        const string parent = "Printing-Foundation-Features";
+        const string child = "Printing-Foundation-InternetPrinting-Client";
+        const string ssh = "OpenSSH.Client~~~~0.0.1.0";
+        ComponentChange[] plan = [new("Feature", parent, false), new("Feature", child, true), new("Capability", ssh, false)];
+        const string success = "\nThe operation completed successfully.\r\n";
+        string listing = $"Feature Name : {parent}\nState : Enabled\nFeature Name : {child}\nState : Enabled";
+        Assert.Throws<InvalidDataException>(() => DismFormat.Components("Feature", listing, true).ToArray());
+        var both = DismFormat.Components("Feature", listing + success, true).ToArray();
+        var error = Assert.Throws<InvalidDataException>(() => StudioSession.VerifyFeatureStates(plan, both));
+        Assert.Contains(parent, error.Message);
+        var feature = both[0] with { State = "Disabled with Payload Removed" };
+        var pending = both[1] with { State = "Enable Pending" };
+        var capability = DismFormat.Components("Capability", $"Capability Identity : {ssh}\nState : Not Present" + success, true).Single();
+        Assert.Throws<InvalidDataException>(() => StudioSession.VerifyFeatureStates(plan, [feature, pending]));
+        Assert.Throws<InvalidDataException>(() => StudioSession.VerifyFeatureStates(plan,
+            [feature, pending, capability with { State = "Install Pending" }]));
+        var report = new BuildReport
+        {
+            Applied = plan,
+            FeatureStates = StudioSession.VerifyFeatureStates(plan, [feature, pending, capability])
+        };
+        var result = await Publish(Output(".wim"), report, new() { Components = plan.ToList() });
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(result.ReportPath!));
+        var rows = json.RootElement.GetProperty("Applied").GetProperty("Components");
+        Assert.Equal("StateVerified", rows[0].GetProperty("Result").GetString());
+        Assert.Equal("PendingBoot", rows[1].GetProperty("Result").GetString());
+        Assert.Equal("Not Present", rows[2].GetProperty("FinalState").GetString());
+    }
+
     [Theory]
     [InlineData(true, "SetupComplete")]
     [InlineData(false, "FirstLogonCommands")]

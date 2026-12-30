@@ -30,7 +30,7 @@ Para fazer uma verificação imediata, use **Imagem → Limpar agora**. O texto 
 
 ## Reutilizar as configurações ao formatar
 
-Use **Salvar JSON** (**Ctrl+S**) e guarde o arquivo fora do disco que será formatado. **Abrir JSON** (**Ctrl+O**) restaura as escolhas para revisão sem abrir, extrair ou montar mídia. Depois, use **Abrir imagem** para escolher a origem. Confira as diferenças de edição e as pendências indicadas como **Do JSON**.
+Use **Salvar JSON** (**Ctrl+S**) e guarde o arquivo fora do disco que será formatado. **Abrir JSON** (**Ctrl+O**) restaura as escolhas para revisão sem abrir, extrair ou montar mídia. Depois, use **Abrir imagem** para escolher a origem. Confira as diferenças de edição e as pendências indicadas como **Do JSON**. Ao atualizar a lista da mesma edição, o WinForge pede confirmação antes de substituir uma versão de aplicativo ou descartar seleções ausentes. Uma consulta incompleta preserva as escolhas que ainda precisam de confirmação.
 
 O perfil contém referências aos instaladores, drivers, atualizações e fontes locais. Guarde esses arquivos à parte. Se algum faltar, consulte o console e adicione novamente o item antes de salvar outro perfil. Na geração, o WinForge confere o SHA-256 dos instaladores locais. A senha, sua omissão, a autorização de pacotes e a confirmação de apagamento precisam ser revistas a cada importação. Veja [como restaurar o perfil](GUIA.md#salvar-e-abrir-um-perfil-json).
 
@@ -66,7 +66,9 @@ Para investigar uma falha, use **Exportar diagnóstico**. O arquivo local inclui
 | `artifacts\win-x64\WinForge.Studio.exe` | Aplicação para Windows x64 |
 | `artifacts\win-x64\WinForge.Studio.exe.sha256` | Hash do executável gerado localmente |
 | `artifacts\win-x64\SHA256SUMS.txt` | SHA-256 e nome do executável |
-| `artifacts\tests\WinForge.trx` | Relatório de execução dos testes |
+| `artifacts\tests\WinForge.trx` | Última suíte integralmente aprovada pelo `build.ps1` |
+
+A publicação exige um relatório novo com pelo menos um teste, todos executados e aprovados. Se a suíte falhar, confira o caminho do relatório identificado pelo GUID no console. O arquivo da última execução aprovada permanece disponível.
 
 Para verificar o executável gerado na pasta padrão, execute o comando abaixo e compare com o arquivo de soma.
 

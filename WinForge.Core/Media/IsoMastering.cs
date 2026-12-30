@@ -167,11 +167,11 @@ public sealed partial class MediaEngine
         BuildIsoAsync(mediaDir, output, noPrompt, options, ct, new IsoTelemetry());
 
     internal Task<string> BuildIsoAsync(string mediaDir, string output, bool noPrompt, IsoOptions options, CancellationToken ct,
-        IsoTelemetry telemetry) =>
+        IsoTelemetry telemetry, IReadOnlyDictionary<string, string>? prepared = null) =>
         Task.Run(async () =>
         {
             RequireAdmin();
-            return await MasterAsync(mediaDir, output, noPrompt, options, ct, telemetry).ConfigureAwait(false);
+            return await MasterAsync(mediaDir, output, noPrompt, options, ct, telemetry, prepared).ConfigureAwait(false);
         }, ct);
 
     internal Task<string> MasterAsync(string mediaDir, string output, bool noPrompt, CancellationToken ct) =>
@@ -187,7 +187,7 @@ public sealed partial class MediaEngine
             0x8002801D or 0x80029C4A;                 // biblioteca de tipos não registrada ou indisponível
 
     internal async Task<string> MasterAsync(string mediaDir, string output, bool noPrompt, IsoOptions options,
-        CancellationToken ct, IsoTelemetry? telemetry = null)
+        CancellationToken ct, IsoTelemetry? telemetry = null, IReadOnlyDictionary<string, string>? prepared = null)
     {
         telemetry ??= new IsoTelemetry();
         telemetry.Notify ??= message => Report("Gerar ISO", message);
@@ -262,7 +262,7 @@ public sealed partial class MediaEngine
                 VerifyBootImages(check, bios, uefi, ct);
                 Report("Inicialização", "Catálogo El Torito verificado • BIOS e UEFI.", 100);
                 long started = Stopwatch.GetTimestamp();
-                try { UdfVerifier.Verify(check, mediaDir, message => Report("Verificar ISO", message), ct); }
+                try { UdfVerifier.Verify(check, mediaDir, message => Report("Verificar ISO", message), ct, prepared); }
                 finally { telemetry.Record("UdfVerifier", Stopwatch.GetElapsedTime(started)); }
                 if (hash == null)
                 {

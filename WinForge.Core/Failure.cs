@@ -27,7 +27,9 @@ internal static class Failure
         for (int attempt = 0; ; attempt++)
         {
             try { release(); return; }
-            catch (IOException ex) when (attempt < 4 && (ex.HResult & 0xFFFF) is 32 or 33 or 145)
+            catch (IOException ex) when (attempt < 4 &&
+                ((ex.HResult & 0xFFFF) is 32 or 33 or 145 ||
+                 ex.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 32 or 33 or 145 }))
             {
                 await Task.Delay(125 << attempt).ConfigureAwait(false);
             }

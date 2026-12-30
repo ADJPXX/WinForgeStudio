@@ -12,7 +12,7 @@ public static partial class Catalog
     private static readonly Dictionary<string, PackageDefinition> PackageIndex =
         Packages.ToDictionary(p => p.Kind + ":" + p.Name, StringComparer.OrdinalIgnoreCase);
 
-    public static Help Package(string kind, string name, string technical)
+    public static Help Package(string kind, string name, string technical, bool? enable = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         string category = kind switch
@@ -37,8 +37,8 @@ public static partial class Catalog
             && family.Length > ServicingStack.Length + 1 && family[(ServicingStack.Length + 1)..].All(char.IsAsciiDigit))
             family = ServicingStack;
         if (string.IsNullOrWhiteSpace(technical)) technical = name;
-        var installing = technical.Contains("/Enable-Feature", StringComparison.OrdinalIgnoreCase)
-                      || technical.Contains("/Add-Capability", StringComparison.OrdinalIgnoreCase);
+        var installing = enable ?? (technical.Contains("/Enable-Feature", StringComparison.OrdinalIgnoreCase)
+                      || technical.Contains("/Add-Capability", StringComparison.OrdinalIgnoreCase));
         var effect = kind switch
         {
             "Appx" => "A remoção do provisionamento evita a instalação automática desse pacote em novas contas.",

@@ -34,6 +34,19 @@ public sealed class BuildScriptTests : IDisposable
         Assert.False(Directory.Exists(Destination));
     }
 
+    [Theory]
+    [InlineData("stale")]
+    [InlineData("empty")]
+    [InlineData("incomplete")]
+    public async Task SuccessfulExitWithoutFreshPassingResultsCannotPublish(string evidence)
+    {
+        var result = await RunBuildAsync(evidence);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("Relatorio TRX", result.StandardError);
+        Assert.DoesNotContain("publish", result.StandardOutput);
+        Assert.False(Directory.Exists(Destination));
+    }
+
     private async Task<ProcessResult> RunBuildAsync(string failingStep = "")
     {
         var source = root.CreateSubdirectory("source");
@@ -53,6 +66,17 @@ public sealed class BuildScriptTests : IDisposable
                 if ($args[0] -eq 'test' -and ($args -notcontains '-p:SelfContained=true' -or
                     $args -notcontains 'win-x64' -or $args -contains '--no-build' -or $env:DOTNET_ROLL_FORWARD)) {
                     throw 'A suite exige o testhost autocontido, sem roll-forward.'
+                }
+                if ($args[0] -eq 'test') {
+                    $dir = $args[[Array]::IndexOf($args, '--results-directory') + 1]
+                    [void][IO.Directory]::CreateDirectory($dir)
+                    $name = ($args | Where-Object { $_ -like 'trx;LogFileName=*' }).Substring('trx;LogFileName='.Length)
+                    $good = '<TestRun><Results><UnitTestResult outcome="Passed"/></Results><ResultSummary outcome="Completed"><Counters total="1" passed="1" executed="1" failed="0"/></ResultSummary></TestRun>'
+                    [IO.File]::WriteAllText((Join-Path $dir 'WinForge.trx'), $good)
+                    if ('{{failingStep}}' -eq 'stale') { return }
+                    if ('{{failingStep}}' -eq 'empty') { $good = $good.Replace('"1"', '"0"') }
+                    if ('{{failingStep}}' -eq 'incomplete') { $good = $good.Replace('outcome="Passed"', 'outcome="Failed"') }
+                    [IO.File]::WriteAllText((Join-Path $dir $name), $good)
                 }
                 if ($args[0] -eq 'run' -and ($args -notcontains '--no-build' -or
                     $args -notcontains '--quick' -or $args -notcontains 'tools\WinForge.HandleCheck\WinForge.HandleCheck.csproj')) {

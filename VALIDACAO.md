@@ -2,6 +2,51 @@
 
 ## Estado atual
 
+**30/12/2026 • perfis, fila e integridade da mídia**. A solução foi compilada em Release com o SDK 10.0.404 e testada em Windows x64 com .NET 8.0.34 autocontido. A restauração usou o cache local e a auditoria online do NuGet ficou desativada nos processos de validação. O histórico de instalações em Hyper-V pertence a outra publicação.
+
+| Verificação | Resultado desta revisão |
+| --- | --- |
+| Execução inicial | 1.395 aprovados |
+| Perfis, fila, releitura, mídia e integridade da preparação | 1.399, 1.403, 1.404, 1.407 e 1.410 aprovados, respectivamente |
+| Compilação final e publicação local via `build.ps1` | Zero avisos e erros. Nas duas execuções finais, 1.410 aprovados, zero falhas e zero ignorados |
+| `artifacts\win-x64\WinForge.Studio.exe` | 72.309.684 bytes, SHA-256 `DE25D66984C6F3A5D2F1D3BE79357BE41EA581788843C6D612C9F88C55883D6A` |
+| `SHA256SUMS.txt` e `WinForge.Studio.exe.sha256` | Os dois arquivos identificam o executável acima. O SHA-256 de cada arquivo de soma é `CF5BA88A47249C85811EF12731266709509BC3CA94EA9279643670C370206ECF`. |
+
+### O que foi conferido
+
+- **Perfis e inventário simulado.** Nas versões 1 e 2, a importação rejeitou componentes sem ação explícita. Uma consulta incompleta do DISM manteve as escolhas. Em releitura completa da mesma edição com versão Appx diferente e família ausente, a recusa preservou os dois itens no JSON. A confirmação aceitou a troca e a retirada.
+- **Windows e PowerShell em diretórios descartáveis.** Os testes usaram junção, caminho com mais de 260 caracteres, tentativas de renomear diretórios durante a cópia e após liberar os handles. O script gerado recusou o manifesto alterado mesmo com um marcador de conclusão correspondente. Um log secundário inacessível não impediu a retomada nem ocultou a falta do manifesto no log principal. Nenhum instalador real foi executado nesse ensaio.
+- **IMAPI2 e UDF 1.02.** Em mídias sintéticas, a publicação foi interrompida após mudança do XML ou do instalador e após remoção do manifesto, mesmo quando a gravação refletia a pasta alterada. Após restaurar as referências, a repetição publicou a ISO. Em ensaio separado, o arquivo sintético de 8.590.034.595 bytes resultou em uma ISO de 8.594.194.432 bytes. A comparação da UDF e o recálculo do SHA-256 passaram. Os arquivos de boot sintéticos não permitem validar inicialização.
+- **Handles.** Em `--ramp`, foram 260 após aquecer e 262, 263 e 263 após os blocos de 50, 200 e 500 comandos. O último bloco terminou com a mesma contagem do anterior. O ensaio rápido da publicação começou e terminou com 260 handles após a coleta. A medição inclui o runtime e não exercita uma montagem real.
+- **Pendente.** Validar a nova publicação em uma instalação completa com DISM e VM, o download via WinGet, o Oscdimg, a pasta NTFS personalizada com Cloud Files e o workflow remoto. O hash no script da fila confere a correspondência do manifesto. A procedência da mídia continua dependendo de uma fonte confiável.
+
+Uma compilação incremental encontrou a referência gerada da interface sem metadados válidos (CS0009). A recompilação com `--no-incremental` regenerou a referência. Os lotes seguintes e a compilação normal do script de publicação terminaram com sucesso.
+
+As evidências locais estão em `artifacts\auditoria-1798598330813`. Consulte `preparo-build.log`, `preparo-tests.log`, `preparo.trx`, `midia-8gib.trx`, `handles-ramp.log`, `publicacao.log` e `publicacao.trx`. Os relatórios com sufixo `-antes` documentam as reproduções anteriores às correções. A pasta `anterior-10B5116` conserva a publicação anterior e as duas somas.
+
+## Histórico da revisão de 29/12/2026
+
+**29/12/2026 • revisão posterior ao laboratório Hyper-V**. A compilação Release e a publicação local com `build.ps1` terminaram sem erros ou avisos. O SDK 10.0.404 compilou para `net8.0-windows`. As duas execuções da suíte x64 autocontida usaram .NET 8.0.34. A restauração usou pacotes disponíveis localmente, com auditoria online do NuGet desativada apenas nos processos de validação.
+
+| Verificação | Resultado |
+| --- | --- |
+| Execução inicial | 1.380 aprovados |
+| Após recuperação, DISM, perfis, fila, desempenho e publicação, nessa ordem | 1.385, 1.386, 1.388, 1.390, 1.392 e 1.395 aprovados |
+| Publicação com nova execução da suíte | 1.395 aprovados, 0 falhas, 0 ignorados |
+| `artifacts\win-x64\WinForge.Studio.exe` | 72.306.728 bytes, SHA-256 `10B51169332679011B12D9F74C2C0225A7D8E0397F46D0A6817EDA22EA062FFB` |
+| `SHA256SUMS.txt` e `WinForge.Studio.exe.sha256` | Ambos identificam o executável acima. O SHA-256 de cada arquivo de soma é `9FE34AEA3760B734F82C3685252C69817FA0289338FD1C1B842C0AB79643A751`. |
+
+### O que foi verificado nesta revisão
+
+- **Automação com inventários simulados.** O motor mantém o diário após falha de identificação, impede a limpeza de uma montagem desconhecida e respeita o cancelamento após o descarte. O teste de dependências reproduz a reativação de um recurso pai e distingue estados pendentes no relatório. Nos fluxos de interface, a seleção manual sobrevive à conferência de um perfil misto e a busca não abre uma imagem ao sair de Promoções para Serviços.
+- **Arquivos e processos reais do Windows.** Os ensaios locais usaram diretórios descartáveis, junção, hard link, executáveis inertes e Windows PowerShell. O script de instalação recusou manifestos ausentes, truncados, vazios ou inconsistentes e registrou a falha. O teste rápido terminou com 260 handles, o mesmo valor do aquecimento. Em outro processo, `--ramp` mediu 264 após aquecer e 267, 269 e 269 após os blocos de 50, 200 e 500 comandos. Essa medição inclui o runtime e não cobre o DISM em uma montagem real.
+- **Importação de JSON.** Foram 25 medições por cenário após uma rodada de aquecimento, sem renderização WPF. Com dois componentes e 200 referências ao mesmo instalador bloqueado de 16 MiB, a mediana passou de 72,92 para 2,58 ms e o P95 de 92,08 para 3,15 ms. Na repetição de publicação a mediana foi 2,82 ms. Com dois componentes sem fila, a mediana foi de 0,42 para 0,39 ms. O ensaio não mede 200 instaladores diferentes, leitura de uma ISO ou tempo de montagem.
+- **Pendente em laboratório.** Repetir nesta versão a recuperação após interrupção, a conferência de dependências no DISM e as duas rotas de instalação de programas em VM. Validar interativamente a interface em diferentes escalas. O problema de Cloud Files descrito abaixo continua pendente. Não houve nova montagem administrativa, edição de ISO real, instalação de Windows ou execução no GitHub Actions nesta rodada.
+
+As evidências locais estão em `artifacts\rev-1798595436562`. Consulte `baseline.trx`, `release-build.log`, `release-tests.log`, `release.trx`, `publicacao.log`, `publicacao.trx` e `handles-ramp.log`. A pasta `anterior-BDE8169` preserva a publicação anterior com as duas somas.
+
+## Histórico de laboratório em Hyper-V • pacote anterior
+
 **29/12/2026 • seleção de boot e ensaios em Hyper-V.** A [matriz](ESTABILIZACAO.md#matriz-atual) mostra o alcance de cada teste. O [roteiro](docs/HOMOLOGACAO.md) descreve as verificações reproduzíveis.
 
 ### Automação e publicação local

@@ -379,7 +379,7 @@ public sealed class AutomaticRecoveryUiTests : IDisposable
         Task<string> Query(CancellationToken ct)
         {
             if (++attempts < 2 || !resolves) throw new AppxQueryException("Erro de consulta", code);
-            return Task.FromResult("PackageName : " + id);
+            return Task.FromResult($"PackageName : {id}\r\nThe operation completed successfully.\r\n");
         }
         var result = await ImageAppInventory.InspectAsync(root.FullName,
             ct => recovery.AppxQueryAsync(Query, ct), default);

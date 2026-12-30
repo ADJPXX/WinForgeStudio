@@ -30,7 +30,18 @@ public sealed class ImageAppsTests : IDisposable
             _ => Task.FromException<string>(new AppxQueryException("Erro DISM 87.")), default);
         Assert.Equal(relative, Assert.Single(found.OneDriveInstallers));
         Assert.Empty(found.Apps);
+        Assert.True(found.AppxIncomplete);
         Assert.Contains("Erro DISM 87", found.Warning);
+    }
+
+    [Fact]
+    public async Task MissingDismFooterKeepsVisiblePackagesWithoutProvingOtherPackagesAbsent()
+    {
+        var inventory = await ImageAppInventory.InspectAsync(mount,
+            _ => Task.FromResult($"PackageName : {Copilot}"), default);
+        Assert.Equal(Copilot, Assert.Single(inventory.Apps).Name);
+        Assert.True(inventory.AppxIncomplete);
+        Assert.NotNull(inventory.Warning);
     }
 
     [Fact]
@@ -203,6 +214,8 @@ public sealed class ImageAppsTests : IDisposable
         Assert.Equal(Copilot, Assert.Single(result.Apps).Name);
         Assert.Empty(result.StagedApps);
         Assert.NotNull(result.Warning);
+        Assert.True(result.StagedIncomplete);
+        Assert.False(result.AppxIncomplete);
     }
 
     [Fact]
@@ -271,6 +284,8 @@ public sealed class ImageAppsTests : IDisposable
         var found = ImageAppInventory.Read(mount, NoApps, default);
         Assert.Equal("ShellExperienceHost_cw5n1h2txyewy", Assert.Single(found.SystemApps));
         Assert.Contains("SystemApps", found.Warning);
+        Assert.False(found.AppxIncomplete);
+        Assert.False(found.StagedIncomplete);
         Assert.Empty(found.Apps);
         Assert.Equal(Clipchamp, Assert.Single(found.StagedApps));
     }

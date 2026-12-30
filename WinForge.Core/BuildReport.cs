@@ -13,6 +13,7 @@ internal sealed class BuildReport
     internal string[] SetupWarnings { get; set; } = [];
     internal bool PinsSkipped { get; set; }
     internal IsoTelemetry Mastering { get; } = new();
+    internal Dictionary<ComponentChange, string> FeatureStates { get; set; } = [];
     internal ComponentChange[] Applied { get; set; } = [];
     internal string[] VerifiedFamilies { get; set; } = [];
 
@@ -110,7 +111,10 @@ internal sealed class BuildReport
                     Components = Applied.Select((c, i) => new
                     {
                         c.Kind, c.Name, c.Enable, CatalogId = components[i].Id, Conditional = i >= profile.Components.Count,
-                        Result = c.Kind == "Appx" ? "RemovalVerified" : "DismCompleted"
+                        FinalState = FeatureStates.GetValueOrDefault(c),
+                        Result = c.Kind == "Appx" ? "RemovalVerified" :
+                            !FeatureStates.TryGetValue(c, out var state) ? "DismCompleted" :
+                            state.EndsWith(" Pending", StringComparison.Ordinal) ? "PendingBoot" : "StateVerified"
                     }),
                     Registry = new { Install = edits.Select(RegistryTarget), Boot = boot.Select(RegistryTarget) },
                     Services = tweaks.Where(t => t.Service != null).Select(t => new { t.Service, Start = (int)t.Edits.Single().Value }),

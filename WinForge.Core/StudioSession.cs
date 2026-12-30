@@ -86,8 +86,12 @@ public sealed partial class StudioSession(IProgress<MediaProgress> progress) : I
             var other = includeOther ? await engine.OtherComponentsAsync(dir, token).ConfigureAwait(false) : null;
             return new EditionInventory(applications, other);
         }, ct), ct);
-    public Task<Product> BuildAsync(BuildRequest request, CancellationToken ct) =>
-        RunImageAsync(ImageOperation.Build, () => BuildCoreAsync(request, ct), ct);
+    public Task<Product> BuildAsync(BuildRequest request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var frozen = request with { Profile = request.Profile.CaptureOperation(), Retain = [.. request.Retain] };
+        return RunImageAsync(ImageOperation.Build, () => BuildCoreAsync(frozen, ct), ct);
+    }
 
     private Task<T> RunImageAsync<T>(ImageOperation operation, Func<Task<T>> work, CancellationToken ct) =>
         gate.RunAsync(async () =>
@@ -237,12 +241,16 @@ public sealed partial class StudioSession(IProgress<MediaProgress> progress) : I
     internal static bool OwnedWorkspace(string folder)
     {
         string id = Path.GetFileName(folder);
-        if (!Guid.TryParseExact(id, "N", out _) || !Directory.Exists(folder)) return false;
-        if (File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException("Área de trabalho redirecionada. Limpeza bloqueada.");
+        if (!Guid.TryParseExact(id, "N", out _) || !TemporaryTree.Exists(folder)) return false;
         var marker = new FileInfo(Path.Combine(folder, ".winforge"));
-        if (!marker.Exists) return false;
-        if (marker.Attributes.HasFlag(FileAttributes.ReparsePoint) || marker.Length != 32 ||
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(marker.FullName); }
+        catch (FileNotFoundException error)
+        {
+            if (!HasInterruptedWork(folder)) return false;
+            throw new InvalidDataException("Sessão pendente sem marcador de origem. Pasta preservada. " + folder, error);
+        }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || marker.Length != 32 ||
             !string.Equals(File.ReadAllText(marker.FullName), id, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Marcador de sessão inconsistente. Limpeza bloqueada.");
         return true;
@@ -252,7 +260,7 @@ public sealed partial class StudioSession(IProgress<MediaProgress> progress) : I
         CancellationToken ct = default, string? previous = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (!Directory.Exists(folder)) return;
+        if (!TemporaryTree.Exists(folder)) return;
         if (!OwnedWorkspace(folder)) throw new IOException("Não foi possível validar a pasta do projeto.");
         var cleanup = Cleanup;
         ct.ThrowIfCancellationRequested();
@@ -538,6 +546,36 @@ public sealed partial class StudioSession(IProgress<MediaProgress> progress) : I
         return item;
     }
 
+    // /Enable-Feature /All pode reativar uma dependência desabilitada no mesmo lote.
+    // Uma resposta de sucesso por comando não comprova o resultado conjunto.
+    internal static Dictionary<ComponentChange, string> VerifyFeatureStates(
+        IEnumerable<ComponentChange> planned, IReadOnlyList<Component> inventory)
+    {
+        var states = new Dictionary<(string, string), string>();
+        foreach (var item in inventory.Where(i => i.Kind is "Feature" or "Capability"))
+            if (!states.TryAdd((item.Kind, item.Name), item.State))
+                throw new InvalidDataException($"Identidade repetida na conferência final. {item.Name}");
+        var verified = new Dictionary<ComponentChange, string>();
+        foreach (var change in planned.Where(c => c.Kind is "Feature" or "Capability"))
+        {
+            string? state = states.GetValueOrDefault((change.Kind, change.Name));
+            bool matches = (change.Kind, change.Enable) switch
+            {
+                ("Feature", true) => state is "Enabled" or "Enable Pending",
+                ("Feature", false) => state is "Disabled" or "Disabled with Payload Removed" or "Disable Pending",
+                ("Capability", true) => state is "Installed" or "Install Pending",
+                ("Capability", false) => state is "Not Present" or "Uninstall Pending",
+                _ => false
+            };
+            if (!matches)
+                throw new InvalidDataException($"O DISM não confirmou a alteração de {change.Name}. " +
+                    $"Ação solicitada • {(change.Enable ? "ativar" : "desativar ou remover")}. " +
+                    $"Estado final • {state ?? "ausente no inventário"}. Confira as dependências. A edição não será salva.");
+            verified.Add(change, state!);
+        }
+        return verified;
+    }
+
     internal static bool NeedsInstallMount(StudioProfile profile, int registryEdits) =>
         registryEdits != 0 || profile.Components.Count > 0 || profile.FirstSignInApps.Count > 0 ||
         profile.FirstSignInFamilies.Count > 0 || profile.Drivers.Any(d => d.Install) ||
@@ -700,12 +738,21 @@ public sealed partial class StudioSession(IProgress<MediaProgress> progress) : I
                             }
                             else await engine.RemoveAsync(dir, item, request.AllowPackages, token);
                         }
-                        if (planned.Any(c => c.Kind == "Appx"))
+                        var verify = planned.Select(c => c.Kind).Where(k => k is "Appx" or "Feature" or "Capability")
+                            .ToHashSet(StringComparer.Ordinal);
+                        if (verify.Count > 0)
                         {
-                            Report("Conferindo novamente os pacotes Appx antes de salvar a edição.");
-                            var remaining = await engine.InventoryAsync(dir, ["Appx"], token);
-                            AppExclusions.VerifyRemoved(planned, exclusions, remaining, verifiedFamilies);
-                            Report($"Remoção confirmada pelo DISM • {planned.Count(c => c.Kind == "Appx")} pacote(s).");
+                            Report("Conferindo o estado final dos componentes antes de salvar a edição.");
+                            var remaining = await engine.InventoryAsync(dir, verify, token);
+                            if (verify.Contains("Appx"))
+                            {
+                                AppExclusions.VerifyRemoved(planned, exclusions, remaining, verifiedFamilies);
+                                Report($"Remoção confirmada pelo DISM • {planned.Count(c => c.Kind == "Appx")} pacote(s).");
+                            }
+                            report.FeatureStates = VerifyFeatureStates(planned, remaining);
+                            foreach (var (change, state) in report.FeatureStates)
+                                if (state.EndsWith(" Pending", StringComparison.Ordinal))
+                                    Report($"O Windows concluirá a alteração ao iniciar • {change.Name} • {state}. Confira após o primeiro boot.");
                         }
                         report.Applied = changes.Select(c => c.Change).ToArray();
                         report.VerifiedFamilies = verifiedFamilies;
@@ -731,14 +778,16 @@ public sealed partial class StudioSession(IProgress<MediaProgress> progress) : I
             }
             if (iso)
             {
-                await Provision.WriteAsync(media, profile.Setup, arch, apps, commands, new Forwarder(Report), ct);
+                var prepared = await Provision.StageMediaAsync(media, profile.Setup, arch, apps, commands, new Forwarder(Report), ct);
                 report.EndStage("Provision");
                 if (profile.SplitWim)
                 {
                     await engine.PrepareFat32Async(temp, ct);
                     report.EndStage("SplitWim");
                 }
-                hash = await engine.BuildIsoAsync(media, output, profile.NoPrompt, profile.Iso, ct, report.Mastering);
+                hash = await engine.BuildIsoAsync(media, output, profile.NoPrompt, profile.Iso, ct, report.Mastering, prepared.FileHashes);
+                // WithReport usa os hashes confirmados na UDF, sem alterar o perfil nem o catálogo.
+                apps = prepared.Installers;
                 report.EndStage("IsoAndVerification");
             }
             published = new(output, hash);

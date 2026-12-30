@@ -396,13 +396,15 @@ internal sealed class WimMountManager(MountCommand run, Action<string> log, Func
                 recoverOnFailure: false).ConfigureAwait(false);
         }
 
+        ct.ThrowIfCancellationRequested();
         // Uma queda entre a reserva da pasta e a publicação do diário deixa só uma pasta vazia.
         var leftover = Directory.GetDirectories(workspace, "mount-*");
         // Um WIM de trabalho pode estar em uso em outro diretório, inclusive
         // quando o diário original foi removido. Validar antes da limpeza das cópias.
-        if (leftover.Length == 0 && !Directory.EnumerateDirectories(workspace, "Original").Any() &&
-            !Directory.EnumerateDirectories(workspace, "build-*").Any() &&
-            !Directory.EnumerateFiles(workspace, "scan-*.wim").Any()) return;
+        // A limpeza percorre toda a árvore, inclusive nomes que o WinForge não gerou.
+        // Só dispensar a consulta se não houver nada além do marcador.
+        if (!Directory.EnumerateFileSystemEntries(workspace).Any(path =>
+            !Paths.Equals(Path.GetFileName(path), ".winforge"))) return;
         foreach (string mount in leftover) ValidateMount(workspace, mount);
         await cleanup.RequireWorkspaceIdleAsync(workspace, ct).ConfigureAwait(false);
         foreach (string mount in leftover)

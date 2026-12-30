@@ -149,6 +149,9 @@ internal static class DismFormat
             yield break;
         }
 
+        if (requireComplete && !text.AsSpan().TrimEnd().EndsWith("The operation completed successfully.", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Inventário {kind} incompleto. O DISM não confirmou o fim da consulta.");
+
         string field = kind switch
         {
             "Capability" => "CAPABILITYIDENTITY",

@@ -24,6 +24,28 @@ public sealed class MediaBoundaryTests : IDisposable
         return PathInLab("junction");
     }
 
+    [Fact]
+    public async Task ProvisioningRejectsAnAncestorJunctionBeforeWritingTheAnswerFile()
+    {
+        var link = Link();
+        string media = PathInLab("target", "media");
+        Directory.CreateDirectory(Path.Combine(media, "sources"));
+        await Assert.ThrowsAsync<IOException>(() => Provision.WriteAsync(Path.Combine(link, "media"),
+            new() { AcceptEula = true }, "x64", [], [], new Progress<string>(), default));
+        Assert.False(File.Exists(Path.Combine(media, "autounattend.xml")));
+    }
+
+    [Fact]
+    public async Task ExportsRefuseJunctionBeforeCreatingTemporaryFiles()
+    {
+        string link = Link();
+        var profile = new StudioProfile();
+        await Assert.ThrowsAsync<IOException>(() => profile.SaveAsync(Path.Combine(link, "perfil.json")));
+        await Assert.ThrowsAsync<IOException>(() => UserFiles.ExportLogAsync(Path.Combine(link, "teste.log"), ["teste"], default));
+        await Assert.ThrowsAsync<IOException>(() => UserFiles.SaveInventoryScriptAsync(Path.Combine(link, "lista.ps1"), default));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(PathInLab("target")));
+    }
+
     [Theory]
     [InlineData(".iso")]
     [InlineData(".esd")]

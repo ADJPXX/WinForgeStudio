@@ -10,7 +10,8 @@ internal static class UdfVerifier
     private const int Block = 2048;
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
-    internal static void Verify(Stream image, string media, Action<string> report, CancellationToken ct)
+    internal static void Verify(Stream image, string media, Action<string> report, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? prepared = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!image.CanRead || !image.CanSeek || image.Length < 258L * Block || image.Length % Block != 0)
@@ -26,25 +27,42 @@ internal static class UdfVerifier
                 !expected.Contains(name))
                 throw new InvalidDataException($"Arquivo de instalação inesperado na UDF. {name}");
 
+        // Detectar também arquivos que desapareceram da pasta antes do início da gravação.
+        var pending = prepared == null ? null : new Dictionary<string, string>(prepared, Names);
         byte[] buffer = new byte[1024 * 1024];
         Check(sources, "sources", "boot.wim");
         foreach (var file in install) Check(sources, "sources", Path.GetFileName(file));
-        CheckBoot("", root, name => Names.Equals(name, "bootmgr") || Names.Equals(name, "bootmgr.efi"));
-        CheckBoot("boot", Child(root, "boot"), name => Names.Equals(name, "bcd") || Names.Equals(name, "etfsboot.com"));
+        CheckFiles("", root, name => Names.Equals(name, "bootmgr") || Names.Equals(name, "bootmgr.efi") ||
+            Names.Equals(name, "setup.exe") || Names.Equals(name, "autounattend.xml") || IsAnswer(name));
+        CheckFiles("sources", sources, name => Names.Equals(name, "setup.exe") || IsAnswer(name));
+        CheckFiles("boot", Child(root, "boot"), name => Names.Equals(name, "bcd") || Names.Equals(name, "etfsboot.com") ||
+            Names.Equals(name, "boot.sdi") || Names.Equals(name, "bootfix.bin"));
         var efi = Child(root, "efi");
-        CheckBoot(@"efi\boot", Child(efi, "boot"), IsEfi);
-        CheckBoot(@"efi\microsoft\boot", Child(Child(efi, "microsoft"), "boot"),
+        CheckFiles(@"efi\boot", Child(efi, "boot"), IsEfi);
+        CheckFiles(@"efi\microsoft\boot", Child(Child(efi, "microsoft"), "boot"),
             name => IsEfi(name) || Names.Equals(name, "bcd") ||
                     Names.Equals(name, "efisys.bin") || Names.Equals(name, "efisys_noprompt.bin"));
-        ct.ThrowIfCancellationRequested();
 
+        var oem = Child(sources, "$OEM$");
+        var windows = Child(oem, "$$");
+        var panther = Child(windows, "Panther");
+        CheckFiles(@"sources\$OEM$\$$\Panther", panther, IsAnswer);
+        CheckFiles(@"sources\$OEM$\$$\Panther\Unattend", Child(panther, "Unattend"), IsAnswer);
+        CheckFiles(@"sources\$OEM$\$$\Setup\Scripts", Child(Child(windows, "Setup"), "Scripts"),
+            name => Names.Equals(name, "SetupComplete.cmd") || Names.Equals(name, "WinForge.json") || Names.Equals(name, "WinForge.ps1"));
+        CheckFiles(@"sources\$OEM$\$1\Setup\Apps", Child(Child(Child(oem, "$1"), "Setup"), "Apps"), Provision.IsQueueFile);
+        ct.ThrowIfCancellationRequested();
+        if (pending is { Count: > 0 })
+            throw new InvalidDataException($"Arquivo preparado ausente na UDF. {pending.Keys.First()}");
+
+        static bool IsAnswer(string name) => Names.Equals(name, "unattend.xml");
         static bool IsEfi(string name) => name.EndsWith(".efi", StringComparison.OrdinalIgnoreCase);
 
         Dictionary<string, Entry> Child(Dictionary<string, Entry> parent, string name) =>
             parent.ContainsKey(name) ? udf.ReadDirectory(Require(parent, name, directory: true)) : new(Names);
 
         // Só nomes da origem local ou constantes podem formar caminhos no computador.
-        void CheckBoot(string folder, Dictionary<string, Entry> items, Func<string, bool> matches)
+        void CheckFiles(string folder, Dictionary<string, Entry> items, Func<string, bool> matches)
         {
             ct.ThrowIfCancellationRequested();
             var path = MediaEngine.ValidateMediaPath(Path.Combine(media, folder));
@@ -61,7 +79,7 @@ internal static class UdfVerifier
             }
             foreach (string name in items.Keys)
                 if (matches(name) && !files.Contains(name))
-                    throw new InvalidDataException($"Arquivo de inicialização inesperado na UDF. {name}");
+                    throw new InvalidDataException($"Arquivo inesperado na UDF. {folder} • {name}");
             foreach (string name in files) Check(items, folder, name);
         }
 
@@ -89,8 +107,18 @@ internal static class UdfVerifier
                     count -= size;
                 }
             }
-            Append(original, entry.Length);
-            var digest = hash.GetHashAndReset();
+            // Para a fila, comparar com os bytes preparados, mesmo que o diretório
+            // tenha mudado antes do IMAPI2 ou Oscdimg. Evita reler instaladores grandes.
+            byte[] digest;
+            if (pending != null && pending.Remove(relative, out var saved))
+                digest = Convert.FromHexString(saved);
+            else
+            {
+                if (pending != null && (IsAnswer(name) || Names.Equals(name, "autounattend.xml") || Names.Equals(name, "SetupComplete.cmd")))
+                    throw new InvalidDataException($"Automação de instalação não prevista na UDF. {relative}");
+                Append(original, entry.Length);
+                digest = hash.GetHashAndReset();
+            }
             foreach (var extent in entry.Extents)
             {
                 image.Position = extent.Offset;
@@ -98,7 +126,11 @@ internal static class UdfVerifier
             }
             if (!digest.AsSpan().SequenceEqual(hash.GetHashAndReset()))
                 throw new InvalidDataException($"SHA-256 divergente na UDF. {relative}");
-            report($"UDF • {relative} • SHA-256 {Convert.ToHexString(digest)}");
+            // O XML pode conter senha. O manifesto inclui argumentos e o script inclui o hash do manifesto.
+            bool sensitive = name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ||
+                Names.Equals(name, "WinForge.json") || Names.Equals(name, "WinForge.ps1");
+            report(sensitive ? $"UDF • {relative} • integridade confirmada" :
+                $"UDF • {relative} • SHA-256 {Convert.ToHexString(digest)}");
         }
     }
 

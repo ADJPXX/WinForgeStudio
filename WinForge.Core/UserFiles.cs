@@ -49,6 +49,9 @@ public static class UserFiles
         bool overwrite = true)
     {
         ct.ThrowIfCancellationRequested();
+        using var destination = MediaPathLease.ForFile(full, out string canonical);
+        full = canonical;
+        ValidatePath(full);
         string temp = Path.Combine(Path.GetDirectoryName(full)!, $".winforge-{Guid.NewGuid():N}.tmp");
         bool pending = false;
         Exception? failure = null;
@@ -58,6 +61,7 @@ public static class UserFiles
                 4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
                 pending = true;
+                MediaPathLease.VerifyHandle(file.SafeFileHandle, temp);
                 await write(file, ct).ConfigureAwait(false);
                 await file.FlushAsync(ct).ConfigureAwait(false);
             }

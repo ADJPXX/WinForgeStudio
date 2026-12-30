@@ -371,14 +371,23 @@ public sealed partial class StudioViewModel : ObservableObject
     [RelayCommand] private void Clear() => Query = "";
     [RelayCommand] private void GoTo(ResultRow result)
     {
-        Query = "";
-        RiskIndex = CategoryIndex = 0;
-        KindIndex = installedRows.Any(c => ReferenceEquals(c.Help, result.Help)) ? InstalledWindows :
-            SignInChoices.Concat(appSettings).Any(c => c.Help == result.Help) ? Promotions :
-            references.Any(c => c.Help == result.Help) ? 5 :
-            Components.Any(c => c.Help == result.Help && c.Group != "Appx") ? 4 : 0;
-        AppFilter = "";
-        Page = result.Page;
+        // Só a página final pode disparar a leitura da edição. Alterar um filtro
+        // enquanto a página anterior ainda está visível não deve montar a imagem.
+        bool previous = batch;
+        batch = true;
+        try
+        {
+            RiskIndex = CategoryIndex = 0;
+            KindIndex = installedRows.Any(c => ReferenceEquals(c.Help, result.Help)) ? InstalledWindows :
+                SignInChoices.Concat(appSettings).Any(c => c.Help == result.Help) ? Promotions :
+                references.Any(c => c.Help == result.Help) ? 5 :
+                Components.Any(c => c.Help == result.Help && c.Group != "Appx") ? 4 : 0;
+            AppFilter = "";
+            Page = result.Page;
+            Query = "";
+        }
+        finally { batch = previous; }
+        EnsureAppsVisible();
         Inspector = result.Help;
         FocusRequested?.Invoke(result.Help.Title);
     }

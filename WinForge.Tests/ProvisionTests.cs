@@ -239,11 +239,16 @@ public sealed class ProvisionTests
         var script = Path.Combine(temp.Root, "WinForge.ps1");
         // Redireciona somente as raízes do script de teste. O plano não contém ações executáveis.
         Directory.CreateDirectory(Path.Combine(temp.Root, "Temp"));
-        await File.WriteAllTextAsync(script, Provision.QueueScript.Replace("$env:SystemRoot", "$PSScriptRoot")
-            .Replace("$env:SystemDrive", "$PSScriptRoot"), Encoding.UTF8);
         var manifest = Path.Combine(temp.Root, "WinForge.json");
-        await File.WriteAllTextAsync(manifest, """{"TimeoutMinutes":2,"Jobs":[{"Kind":"invalido","File":"invalido"}]}""");
-        var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(manifest)));
+        await File.WriteAllTextAsync(manifest, JsonSerializer.Serialize(new
+        {
+            TimeoutMinutes = 2, Show = false, Cleanup = false,
+            Jobs = new[] { new { Name = "Arquivo ausente", Kind = "exe", File = "001.exe", Arguments = "", Sha256 = new string('A', 64) } }
+        }));
+        var bytes = await File.ReadAllBytesAsync(manifest);
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        await File.WriteAllTextAsync(script, Provision.QueueScript(bytes).Replace("$env:SystemRoot", "$PSScriptRoot")
+            .Replace("$env:SystemDrive", "$PSScriptRoot"), Encoding.UTF8);
         string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         string[] args = ["-NoProfile", "-NonInteractive", "-Command", "& '" + script.Replace("'", "''") + "'; exit $LASTEXITCODE"];
         var failed = await ProcessRunner.RunAsync(shell, args, default, TimeSpan.FromSeconds(30));
@@ -258,16 +263,65 @@ public sealed class ProvisionTests
         Assert.Equal(2, Directory.GetFiles(Path.Combine(temp.Root, "Temp"), "*.log").Length);
         // Exercita a espera real por um processo inerte. Nenhum instalador é executado.
         string isolated = await File.ReadAllTextAsync(script);
-        Assert.Contains("$index = 0", isolated);
-        await File.WriteAllTextAsync(script, isolated.Replace("$index = 0",
+        int insertion = isolated.IndexOf("$mutex = [Threading.Mutex]", StringComparison.Ordinal);
+        Assert.True(insertion > 0);
+        await File.WriteAllTextAsync(script, isolated.Insert(insertion,
             """
             $timer = [Diagnostics.Stopwatch]::StartNew()
             Invoke-Installer (Join-Path $PSHOME 'powershell.exe') '-NoProfile -NonInteractive -Command "exit 3010"'
             exit 0
+
             """), Encoding.UTF8);
         var worker = await ProcessRunner.RunAsync(shell, args, default, TimeSpan.FromSeconds(30));
         Assert.True(worker.ExitCode == 0, worker.StandardError);
         Assert.Contains("Reinicialização pendente", await File.ReadAllTextAsync(Path.Combine(temp.Root, "WinForge.log")));
+    }
+
+    [Fact]
+    public async Task MissingTruncatedAndEmptyManifestsAreReportedBeforeRunningAnyStep()
+    {
+        using var temp = new MediaTree();
+        Directory.CreateDirectory(Path.Combine(temp.Root, "Temp"));
+        string script = Path.Combine(temp.Root, "WinForge.ps1");
+        string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        string?[] cases = [null, "{\"Arguments\":\"SEGREDO\"", """{"TimeoutMinutes":2}""",
+            """{"Show":false,"Cleanup":false,"TimeoutMinutes":2,"Jobs":[]}""",
+            """{"Show":false,"Cleanup":false,"TimeoutMinutes":2,"Jobs":[{}]}"""];
+        int runs = 0;
+        foreach (string? data in cases)
+        {
+            // Gerar o hash correspondente para testar também o leitor após a verificação.
+            var bytes = Encoding.UTF8.GetBytes(data ?? "");
+            if (data != null) await File.WriteAllBytesAsync(Path.Combine(temp.Root, "WinForge.json"), bytes);
+            await File.WriteAllTextAsync(script, Provision.QueueScript(bytes).Replace("$env:SystemRoot", "$PSScriptRoot")
+                .Replace("$env:SystemDrive", "$PSScriptRoot"), Encoding.UTF8);
+            var result = await ProcessRunner.RunAsync(shell,
+                ["-NoProfile", "-NonInteractive", "-File", script], default, TimeSpan.FromSeconds(30));
+            Assert.Equal(1, result.ExitCode);
+            string log = await File.ReadAllTextAsync(Path.Combine(temp.Root, "WinForge.log"));
+            Assert.Equal(++runs, log.Split("Fila parada na etapa 0").Length - 1);
+            Assert.DoesNotContain("SEGREDO", log);
+            Assert.DoesNotContain("Fila concluída", log);
+        }
+        Assert.Equal(runs, Directory.GetFiles(Path.Combine(temp.Root, "Temp"), "*.log").Length);
+        Assert.Empty(Directory.GetFiles(temp.Root, "*.done"));
+    }
+
+    [Fact]
+    public async Task SilentMsiSwitchMustBeAnArgumentEvenForCatalogDownloads()
+    {
+        using var media = new MediaTree();
+        var app = await media.Create("Teste.msi");
+        var setup = new SetupOptions { SetupComplete = true };
+        foreach (var flags in new[] { "PROPERTY=\"texto /qn texto\"", "NOTA=\"um \\\" /quiet dois\"", "\"/qn /passive\"" })
+            Assert.Throws<ArgumentException>(() => Provision.Validate(setup, [app with { Arguments = flags }], []));
+        Provision.Validate(setup, [app with { Arguments = "PROPERTY=\"texto /passive texto\" \"/qn\"" }], []);
+        var catalog = Provision.Catalog.Single(item => item.Name == "Firefox");
+        Assert.Equal("/qn /norestart", Provision.DownloadedArguments(catalog, ".msi", true));
+        var custom = catalog with { Arguments = "/S" };
+        Assert.Equal("/S", Provision.DownloadedArguments(custom, ".exe", true));
+        Assert.Throws<ArgumentException>(() => Provision.DownloadedArguments(custom, ".msi", true));
+        Assert.Equal("/quiet", Provision.DownloadedArguments(custom with { Arguments = "/quiet" }, ".msi", true));
     }
 
     [Fact]
@@ -395,6 +449,8 @@ public sealed class ProvisionTests
             apps.Clear();
             settings.SetupComplete = true;
             settings.ShowProgress = false;
+            settings.CleanupInstallers = true;
+            settings.InstallerTimeoutMinutes = "1";
         });
         await Provision.WriteAsync(media.Root, settings, "x64", apps, [], progress, default);
         string payload = Path.Combine(media.Root, @"sources\$OEM$\$1\Setup\Apps\001.msi");
@@ -402,6 +458,8 @@ public sealed class ProvisionTests
         Assert.Equal(bytes, await File.ReadAllBytesAsync(payload));
         using var json = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(scripts, "WinForge.json")));
         Assert.True(json.RootElement.GetProperty("Show").GetBoolean());
+        Assert.False(json.RootElement.GetProperty("Cleanup").GetBoolean());
+        Assert.Equal(60, json.RootElement.GetProperty("TimeoutMinutes").GetInt32());
         Assert.Equal(app.Sha256, json.RootElement.GetProperty("Jobs")[0].GetProperty("Sha256").GetString());
         Assert.False(File.Exists(Path.Combine(scripts, "SetupComplete.cmd")));
         Assert.Contains("FirstLogonCommands", await File.ReadAllTextAsync(Path.Combine(media.Root, "autounattend.xml")));
@@ -435,6 +493,119 @@ public sealed class ProvisionTests
         Assert.Equal("preservar", await File.ReadAllTextAsync(answer));
         Assert.Empty(Directory.EnumerateFiles(media.Root, "*.tmp", SearchOption.AllDirectories));
     }
+
+    [Fact]
+    public async Task ExtendedLocalMediaRootStagesProgramsScriptsAndXmlAtThePhysicalPath()
+    {
+        using var media = new MediaTree();
+        var app = await media.Create("local.msi");
+        string root = Directory.CreateDirectory(Path.Combine(media.Root, new string('a', 120), new string('b', 120))).FullName;
+        Directory.CreateDirectory(Path.Combine(root, "sources"));
+        Assert.True(root.Length > 260);
+        await Provision.WriteAsync(@"\\?\" + root, new() { AcceptEula = true }, "x64", [app], [],
+            new Progress<string>(), default);
+        Assert.True(File.Exists(Path.Combine(root, "autounattend.xml")));
+        Assert.True(File.Exists(Path.Combine(root, @"sources\$OEM$\$$\Setup\Scripts\WinForge.ps1")));
+        Assert.True(File.Exists(Path.Combine(root, @"sources\$OEM$\$1\Setup\Apps\001.msi")));
+    }
+
+    [Fact]
+    public async Task QueueHoldsSourceAndDestinationsDuringProgressThenReleasesAllHandles()
+    {
+        using var media = new MediaTree();
+        var local = Directory.CreateDirectory(Path.Combine(media.Root, "local")).FullName;
+        var app = await media.Create(Path.Combine("local", "item.msi"));
+        string payload = Path.Combine(media.Root, @"sources\$OEM$\$1\Setup\Apps");
+        string scripts = Path.Combine(media.Root, @"sources\$OEM$\$$\Setup\Scripts");
+        int progressCount = 0;
+        bool checkedPaths = false;
+        var progress = new SynchronousProgress(() =>
+        {
+            if (++progressCount != 2) return;
+            checkedPaths = true;
+            foreach (string path in new[] { payload, scripts, local })
+            {
+                Assert.True(Directory.Exists(path));
+                var error = Record.Exception(() => Directory.Move(path, path + "-movido"));
+                Assert.True(error is IOException or UnauthorizedAccessException, "A troca deveria estar bloqueada em " + path);
+            }
+        });
+        await Provision.WriteAsync(media.Root, new(), "x64", [app], [], progress, default);
+        Assert.True(checkedPaths);
+        Assert.True(File.Exists(Path.Combine(payload, "001.msi")));
+        Assert.True(File.Exists(Path.Combine(scripts, "WinForge.ps1")));
+        foreach (string path in new[] { payload, scripts, local })
+            Directory.Move(path, path + "-movido");
+    }
+
+    [Fact]
+    public async Task ManifestChangeCannotAuthorizeCleanupEvenWithMatchingCompletionMarker()
+    {
+        using var media = new MediaTree();
+        var app = await media.Create("inerte.msi");
+        await Provision.WriteAsync(media.Root, new(), "x64", [app], [], new Progress<string>(), default);
+        var (scripts, script, manifest) = await IsolateGeneratedQueue(media.Root);
+        string original = await File.ReadAllTextAsync(manifest);
+        string changed = original.Replace("\"Cleanup\": false", "\"Cleanup\": true");
+        Assert.NotEqual(original, changed);
+        await File.WriteAllTextAsync(manifest, changed, Encoding.UTF8);
+        await MarkCompleted(scripts, manifest);
+        var result = await RunIsolatedQueue(script);
+        Assert.Equal(1, result.ExitCode);
+        string log = await File.ReadAllTextAsync(Path.Combine(scripts, "Temp", "WinForge_Setup.log"));
+        Assert.Contains("SHA-256", log);
+        Assert.DoesNotContain("já concluída", log);
+        Assert.True(File.Exists(Path.Combine(scripts, @"Setup\Apps\001.msi")));
+    }
+
+    [Fact]
+    public async Task BlockedSecondaryLogDoesNotMaskErrorsOrPreventResuming()
+    {
+        using var media = new MediaTree();
+        var app = await media.Create("inerte.msi");
+        await Provision.WriteAsync(media.Root, new(), "x64", [app], [], new Progress<string>(), default);
+        var (scripts, script, manifest) = await IsolateGeneratedQueue(media.Root);
+        Directory.CreateDirectory(Path.Combine(scripts, "WinForge.log"));
+        await MarkCompleted(scripts, manifest);
+        var resumed = await RunIsolatedQueue(script);
+        Assert.True(resumed.ExitCode == 0, resumed.StandardError);
+        string temp = Path.Combine(scripts, "Temp");
+        var log = await File.ReadAllTextAsync(Path.Combine(temp, "WinForge_Setup.log"));
+        Assert.Contains("WinForge.log", log);
+        Assert.Contains("Fila concluída", log);
+        File.Delete(manifest);
+        var failed = await RunIsolatedQueue(script);
+        Assert.Equal(1, failed.ExitCode);
+        var failure = await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(temp, "WinForge_Setup-*.log")));
+        Assert.Contains("Fila parada na etapa 0", failure);
+        Assert.Contains("WinForge.json", failure);
+    }
+
+    private static async Task<(string Scripts, string Script, string Manifest)> IsolateGeneratedQueue(string media)
+    {
+        string oem = Path.Combine(media, "sources", "$OEM$");
+        string scripts = Path.Combine(oem, @"$$\Setup\Scripts");
+        string script = Path.Combine(scripts, "WinForge.ps1");
+        Directory.CreateDirectory(Path.Combine(scripts, "Temp"));
+        Directory.CreateDirectory(Path.Combine(scripts, @"Setup\Apps"));
+        File.Copy(Path.Combine(oem, @"$1\Setup\Apps\001.msi"), Path.Combine(scripts, @"Setup\Apps\001.msi"));
+        string isolated = (await File.ReadAllTextAsync(script)).Replace("$env:SystemRoot", "$PSScriptRoot")
+            .Replace("$env:SystemDrive", "$PSScriptRoot")
+            .Replace("Local\\WinForge-FirstSignIn-v1", "Local\\WinForge-Test-" + Guid.NewGuid().ToString("N"));
+        Assert.DoesNotContain("$env:System", isolated);
+        await File.WriteAllTextAsync(script, isolated, Encoding.UTF8);
+        return (scripts, script, Path.Combine(scripts, "WinForge.json"));
+    }
+
+    private static async Task MarkCompleted(string scripts, string manifest)
+    {
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(manifest)));
+        await File.WriteAllTextAsync(Path.Combine(scripts, $"WinForge-{id}-1.done"), id);
+    }
+
+    private static Task<ProcessResult> RunIsolatedQueue(string script) =>
+        ProcessRunner.RunAsync(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            ["-NoProfile", "-NonInteractive", "-File", script], default, TimeSpan.FromSeconds(30));
 
     private sealed class SynchronousProgress(Action report) : IProgress<string>
     {

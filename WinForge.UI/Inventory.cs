@@ -71,7 +71,7 @@ public sealed partial class StudioViewModel
                 var rows = ComponentList;
                 if (!rows.Any()) return "Nenhum aplicativo com estes filtros.";
                 int catalog = rows.Count(c => c.Item is PackageDefinition);
-                if (HasProfileApps) return $"{rows.Count() - catalog} do perfil  •  {catalog} do catálogo  •  Conferência pendente";
+                if (HasProfileApps) return $"{rows.Count(c => c.Group == "ProfileApp")} do perfil a conferir  •  {catalog} do catálogo";
                 int shortcuts = rows.Count(c => c.Item is StartEntry);
                 int detected = rows.Count() - catalog - shortcuts;
                 return inventory == null
@@ -202,7 +202,8 @@ public sealed partial class StudioViewModel
         Filter();
     }
 
-    internal void SetInventory(EditionInventory result, Component[]? matchedProfile = null)
+    internal void SetInventory(EditionInventory result, Component[]? matchedProfile = null,
+        IEnumerable<string>? matchedFamilies = null)
     {
         // Só reutilizar escolhas da mesma edição e de identidades exatas ainda disponíveis.
         var previous = (matchedProfile ?? Components.Where(c => c.Selected).Select(c => (Component)c.Item))
@@ -269,8 +270,8 @@ public sealed partial class StudioViewModel
                 Log.Report(new("Aplicativos", $"{previous.Count} seleção(ões) indisponíveis após a nova leitura. Confira a revisão."));
             staged.Clear();
             staged.AddRange(observed);
-            var selectedFamilies = observedExclusions.Where(c => c.Selected)
-                .Select(c => (string)c.Item).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var selectedFamilies = (matchedFamilies ?? observedExclusions.Where(c => c.Selected)
+                .Select(c => (string)c.Item)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             observedExclusions = AppExclusions.ObservedFamilies(result.Apps).Select(ObservedExclusion).ToArray();
             foreach (var row in observedExclusions) row.Selected = selectedFamilies.Remove((string)row.Item);
             if (!batching && selectedFamilies.Count > 0)

@@ -9,14 +9,13 @@ public sealed partial class StudioViewModel
     private StudioProfile Snapshot() => new()
     {
         Image = waitingForMedia ?? ProfileImage.Capture(Primary?.Data, Editions.Where(e => e.Keep).Select(e => e.Data), Boot?.Data),
-        Setup = setup,
+        Setup = setup.Copy(),
         StartPins = appSettings.SingleOrDefault(row => row.HasPins && row.Selected)?.CustomPins(),
         Tweaks = Tweaks.Concat(Services).Where(c => c.Selected).ToDictionary(
             c => ((TweakDefinition)c.Item).Id, c => c.IsService ? c.Mode + 2 : 0),
-        Components = Components.Where(c => c.Selected && c.Available).Select(c => (Component)c.Item)
-            .Select(p => new ComponentChange(p.Kind, p.Name, !p.Active)).Concat(SelectedProfileApps()).ToList(),
+        Components = RequestedComponents(),
         FirstSignInApps = firstSignIn.Where(c => c.Selected).Select(c => ((PackageDefinition)c.Item).Id).ToList(),
-        FirstSignInFamilies = observedExclusions.Concat(pendingFamilies).Where(c => c.Selected).Select(c => (string)c.Item).ToList(),
+        FirstSignInFamilies = RequestedFamilies(),
         Apps = Queue.Select(q => new AppReference(q.App.Source, q.App.Sha256, q.Arguments)).ToList(),
         Drivers = Integrations.Where(i => i.Driver).Select(i => new DriverFolder(i.Path, i.ToBoot, i.ToInstall)).ToList(),
         Updates = Integrations.Where(i => !i.Driver).Select(i => i.Path).ToList(),
@@ -70,17 +69,28 @@ public sealed partial class StudioViewModel
             var scan = target == Primary ? inventory : null;
             if (target != null && scans.TryGetValue(target, out var cached)) scan ??= cached;
             bool advanced = profile.Components.Any(c => c.Kind != "Appx");
-            bool defer = needsInventory && (scan == null || (advanced && scan.Other == null) ||
-                (scan.Apps.Warning != null &&
-                 (profile.FirstSignInFamilies.Except(AppExclusions.ObservedFamilies(scan.Apps), StringComparer.OrdinalIgnoreCase).Any() ||
-                  profile.Components.Where(c => c.Kind == "Appx").Select(c => c.Name)
-                     .Except(scan.Apps.Apps.Select(c => c.Name), StringComparer.Ordinal).Any())));
             var availableFamilies = scan == null || profile.FirstSignInFamilies.Count == 0
                 ? [] : AppExclusions.ObservedFamilies(scan.Apps);
-            foreach (var missing in profile.FirstSignInFamilies.Except(defer ? profile.FirstSignInFamilies.ToArray() : availableFamilies, StringComparer.OrdinalIgnoreCase))
-                warnings.Add("Família de aplicativo não localizada e ignorada no primeiro acesso. " + missing);
-            var plan = defer ? new ComponentMatch([], []) :
-                profile.MatchComponents(scan?.Components ?? [], target == Primary && Unlock.Selected);
+            var missingFamilies = profile.FirstSignInFamilies.Except(availableFamilies, StringComparer.OrdinalIgnoreCase).ToArray();
+            bool defer = needsInventory && (scan == null || (advanced && scan.Other == null) ||
+                MissingEvidence(scan.Apps, profile.Components, missingFamilies));
+            if (!defer)
+                foreach (var missing in missingFamilies)
+                    warnings.Add("Família de aplicativo não localizada e ignorada no primeiro acesso. " + missing);
+
+            // Uma identidade já lida tem uma única linha editável. Só as demais ficam
+            // pendentes. Uma versão diferente continua exigindo revisão explícita.
+            var pending = new List<ComponentChange>();
+            var known = profile;
+            if (defer)
+            {
+                var ids = (scan?.Components ?? []).Select(c => c.Kind + ":" + c.Name)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                known = new StudioProfile();
+                foreach (var change in profile.Components)
+                    (ids.Contains(change.Kind + ":" + change.Name) ? known.Components : pending).Add(change);
+            }
+            var plan = known.MatchComponents(scan?.Components ?? [], target == Primary && Unlock.Selected);
             warnings.AddRange(plan.Warnings);
             warnings.AddRange(queue.Warnings);
             if (profile.Tweaks.ContainsKey(oneDrive.Help.Id) && scan?.Apps.OneDriveInstallers.Count == 0)
@@ -120,7 +130,7 @@ public sealed partial class StudioViewModel
                 }
                 if (scan != null && scan != inventory) SetInventory(scan);
                 waitingForMedia = target == null ? profile.Image : null;
-                SetProfileApps(defer ? profile.Components : [], defer ? profile.FirstSignInFamilies : []);
+                SetProfileApps(pending, defer ? missingFamilies : []);
                 var selected = plan.Selected.ToHashSet();
                 foreach (var row in Tweaks.Concat(Services))
                 {
@@ -132,7 +142,7 @@ public sealed partial class StudioViewModel
                 var excluded = profile.FirstSignInApps.ToHashSet(StringComparer.Ordinal);
                 foreach (var row in firstSignIn) row.Selected = excluded.Contains(((PackageDefinition)row.Item).Id);
                 var families = profile.FirstSignInFamilies.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var row in observedExclusions) row.Selected = !defer && families.Contains((string)row.Item);
+                foreach (var row in observedExclusions) row.Selected = families.Contains((string)row.Item);
                 SetOptions(profile.Setup);
                 programRows.ReplaceAll(queue.Apps.Select(CreateQueueRow).ToArray());
                 integrationRows.ReplaceAll([

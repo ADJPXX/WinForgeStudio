@@ -278,14 +278,16 @@ public sealed partial class StudioViewModel
         if (Queue.Count > 0) warning += "\nOs programas escolhidos serão incorporados e executados no sistema de destino. Confirme a origem e os argumentos.";
         string scope = StudioSession.EditionScope(ordered, iso, snapshot.Setup.Partition);
         string editionWarning = scope.Length == 0 ? "" : "\n\n" + scope;
-        if (iso && setup.Partition &&
-            !dialogs.Confirm($"A instalação automática apagará todas as partições do disco {setup.DiskNumber} no computador de destino. " +
+        // Os dois diálogos e a execução usam a mesma seleção de disco, edições e permissões.
+        var request = new BuildRequest(snapshot, Primary.Data.Index, Editions.Where(e => e.Keep).Select(e => e.Data.Index).ToArray(),
+            Boot?.Data.Index ?? 0, Unlock.Selected, target);
+        string summary = Summary;
+        if (iso && snapshot.Setup.Partition &&
+            !dialogs.Confirm($"A instalação automática apagará todas as partições do disco {snapshot.Setup.DiskNumber} no computador de destino. " +
                 "Isso pode acontecer em qualquer computador iniciado em UEFI com esta mídia.\n\n" +
                 Provision.RecoveryLayout + editionWarning + "\n\nVerifique a numeração dos discos e o backup antes de prosseguir. " +
                 "A ativação do WinRE deve ser conferida após a instalação.\n\nConfirma a criação de uma mídia com apagamento automático?")) return;
-        if (!dialogs.Confirm($"{Summary}{editionWarning}\n\nDestino\n{target}{warning}\n\nConfirmar a geração?")) return;
-        var request = new BuildRequest(snapshot, Primary.Data.Index, Editions.Where(e => e.Keep).Select(e => e.Data.Index).ToArray(),
-            Boot?.Data.Index ?? 0, Unlock.Selected, target);
+        if (!dialogs.Confirm($"{summary}{editionWarning}\n\nDestino\n{target}{warning}\n\nConfirmar a geração?")) return;
         Product = null;
         await RunAsync("Gerar " + ext.ToUpperInvariant(), async ct =>
         {

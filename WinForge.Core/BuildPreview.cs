@@ -10,8 +10,12 @@ public interface IPreviewSession
 
 public sealed partial class StudioSession
 {
-    public Task<string> PreviewAsync(StudioProfile profile, int primary, int[] retain, int bootIndex, bool advanced, CancellationToken ct) =>
-        RunImageAsync(ImageOperation.Inspect, async () =>
+    public Task<string> PreviewAsync(StudioProfile profile, int primary, int[] retain, int bootIndex, bool advanced, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        profile = profile.CaptureOperation();
+        retain = [.. retain];
+        return RunImageAsync(ImageOperation.Inspect, async () =>
         {
             EnsureReady();
             var source = Current;
@@ -96,6 +100,7 @@ public sealed partial class StudioSession
                     return Task.CompletedTask;
                 }, token);
         }, ct);
+    }
 
     internal static string AutomationPreview(StudioProfile profile, string arch, TweakDefinition[]? effective = null)
     {

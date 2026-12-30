@@ -31,6 +31,9 @@ public sealed class SetupOptions
     public bool ShowProgress { get; set; }
     public string InstallerTimeoutMinutes { get; set; } = "";
     public bool CleanupInstallers { get; set; }
+
+    // As propriedades são booleanos e strings imutáveis.
+    public SetupOptions Copy() => (SetupOptions)MemberwiseClone();
 }
 
 public static partial class Provision

@@ -38,6 +38,62 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
         Assert.Equal(2, vm.Components.Count(c => c.Selected));
     }
 
+    [Fact]
+    public async Task PartialScanAndMixedProfileKeepManualChoicesBeforeAndAfterVerification()
+    {
+        const string family = "Vendor.Tools_abcde12345678";
+        var profile = new StudioProfile
+        {
+            Components = [new("Appx", Copilot, false), new("Feature", "NetFx3", true)],
+            FirstSignInFamilies = [family]
+        };
+        await profile.SaveAsync(ProfilePath);
+        await using var flow = new Workflow(ProfilePath);
+        flow.Session.ExtraStaged = ["Vendor.Tools_1.0.0.0_x64__abcde12345678", "Vendor.Other_1.0.0.0_x64__abcde12345678"];
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        vm.Primary = vm.Editions.Single(e => e.Data == Pro);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        flow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Single(flow.Session.Reads);
+        Assert.True(vm.HasProfileApps);
+        Assert.True(Assert.Single(vm.ComponentList, row => row.Help.Id == "appx-microsoft-copilot").Selected);
+        var net = Assert.Single(vm.ComponentList, row => row.Item is ComponentChange { Name: "NetFx3" });
+        Assert.Contains("também habilita", net.Help.Description);
+        Assert.Single(vm.Components, row => row.Item is Component { Name: Clipchamp }).Selected = true;
+        vm.KindIndex = 13;
+        Assert.True(Assert.Single(vm.ComponentList, row => row.Item is string id && id == family).Selected);
+        Assert.Single(vm.ComponentList, row => row.Item is string id && id.StartsWith("Vendor.Other")).Selected = true;
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var before = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(3, before.Components.Count);
+        Assert.Equal(2, before.FirstSignInFamilies.Count);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Equal([(Pro.Index, false), (Pro.Index, true)], flow.Session.Reads);
+        Assert.False(vm.HasProfileApps);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var after = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(before.Components, after.Components);
+        Assert.Equal(before.FirstSignInFamilies, after.FirstSignInFamilies);
+    }
+
+    [Fact]
+    public async Task SearchFromPromotionsToServiceDoesNotStartAnImageScan()
+    {
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        vm.Query = "WhatsApp";
+        vm.GoToCommand.Execute(vm.Results.Single(r => r.Help.Id == "first-sign-in-appx-whatsapp"));
+        Assert.True(vm.ShowPromotions);
+        vm.Query = "DiagTrack";
+        vm.GoToCommand.Execute(vm.Results.Single(r => r.Help.Id == "service-diagtrack"));
+        Assert.Equal(3, vm.Page);
+        Assert.True(vm.Idle);
+        Assert.Empty(flow.Session.Reads);
+    }
+
     private const string OneDrive = "priv-remove-onedrive";
 
     [Fact]
@@ -158,7 +214,18 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
         Assert.Equal(2, flow.Dialogs.Questions.Count);
         Assert.All(flow.Dialogs.Questions, message => Assert.Contains(notice, message));
         Assert.Empty(flow.Session.Builds);
-        vm.Editions.Single(e => e.Data == Home).Keep = false;
+        flow.Dialogs.Answers.Enqueue(true);
+        flow.Dialogs.Answers.Enqueue(true);
+        flow.Dialogs.WhileConfirming = () =>
+        {
+            vm.Options.Single(f => f.Key == nameof(SetupOptions.DiskNumber)).Text = "2";
+            vm.Editions.Single(e => e.Data == Home).Keep = false;
+        };
+        await vm.GenerateCommand.ExecuteAsync("iso");
+        var approved = Assert.Single(flow.Session.Builds);
+        Assert.Equal("0", approved.Profile.Setup.DiskNumber);
+        Assert.Equal("APAGAR 0", approved.Profile.Setup.ConfirmErase);
+        Assert.Contains(Home.Index, approved.Retain);
         Assert.False(vm.HasEditionNotice);
         Assert.Empty(vm.EditionNotice);
     }
@@ -290,6 +357,8 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
         public ImageSource? Source { get; private set; }
         public List<(int Index, bool Advanced)> Reads { get; } = [];
         public List<BuildRequest> Builds { get; } = [];
+        public bool IncompleteApps { get; set; }
+        public string[] ExtraStaged { get; set; } = [];
         public bool FailNextOpen { get; set; }
         public Task InitializeAsync(CancellationToken ct) => Task.CompletedTask;
         public Task RecoverOrphansAsync(CancellationToken ct) => throw new InvalidOperationException("Recuperação inesperada.");
@@ -318,7 +387,8 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
             string listing = $"PackageName : {Clipchamp}";
             if (pro) listing += $"\nPackageName : {(newer ? NewCopilot : Copilot)}";
             var apps = new ImageAppInventory(DismFormat.Components("Appx", listing).ToArray(),
-                pro ? [@"Windows\SysWOW64\OneDriveSetup.exe"] : []) { StagedApps = [Staged] };
+                pro ? [@"Windows\SysWOW64\OneDriveSetup.exe"] : []) { StagedApps = [Staged, .. ExtraStaged] };
+            if (IncompleteApps) apps = new ImageAppInventory([], [], "Falha na listagem Appx.");
             return Task.FromResult(new EditionInventory(apps, includeOther
                 ? [new Component("Feature", "NetFx3", "Disabled", false, "/Enable-Feature /FeatureName:NetFx3")]
                 : null));
@@ -342,9 +412,11 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
             [filter.Contains("*.json") ? profile : Path.ChangeExtension(profile, ".iso")];
         public override string Save(string filter, string name) =>
             filter.Contains("*.json") ? profile : Path.ChangeExtension(profile, ".iso");
+        public Action? WhileConfirming { get; set; }
         public override bool Confirm(string text)
         {
             Questions.Add(text);
+            WhileConfirming?.Invoke();
             return Answers.Dequeue();
         }
         public override void Alert(string text) => Errors.Add(text);
@@ -387,6 +459,97 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
             Assert.Empty(Dialogs.Errors);
             Assert.Empty(Dialogs.Answers);
         }
+    }
+
+    [Fact]
+    public async Task FullRefreshNeedsConsentToReplaceReviewedVersionAndDropMissingFamily()
+    {
+        const string family = "Vendor.Tools_abcde12345678";
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        vm.Primary = vm.Editions.Single(e => e.Data == Pro);
+        var previous = DismFormat.Components("Appx", "PackageName : " + NewCopilot).ToArray();
+        vm.SetInventory(new EditionInventory(new ImageAppInventory(previous, [])
+        {
+            StagedApps = ["Vendor.Tools_1.0.0.0_x64__abcde12345678"]
+        }, null));
+        Assert.Single(vm.Components).Selected = true;
+        vm.KindIndex = 13;
+        Assert.Single(vm.ComponentList, c => c.Item is string id && id == family).Selected = true;
+        Assert.False(vm.HasProfileApps);
+
+        flow.Dialogs.WhileConfirming = () => flow.Dialogs.Answers.Enqueue(false);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var original = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(NewCopilot, Assert.Single(original.Components).Name);
+        Assert.Equal(family, Assert.Single(original.FirstSignInFamilies));
+        string message = Assert.Single(flow.Dialogs.Questions);
+        Assert.Contains(NewCopilot, message);
+        Assert.Contains(Copilot, message);
+        Assert.Contains(family, message);
+
+        flow.Dialogs.WhileConfirming = () => flow.Dialogs.Answers.Enqueue(true);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var revised = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(Copilot, Assert.Single(revised.Components).Name);
+        Assert.Empty(revised.FirstSignInFamilies);
+    }
+
+    [Fact]
+    public async Task PartialRefreshCannotEraseSelectedPackagesAndFirstSignInFamilies()
+    {
+        const string family = "Vendor.Tools_abcde12345678";
+        await using var flow = new Workflow(ProfilePath);
+        flow.Session.ExtraStaged = ["Vendor.Tools_1.0.0.0_x64__abcde12345678"];
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Single(vm.Components, c => c.Item is Component { Name: Clipchamp }).Selected = true;
+        vm.KindIndex = 13;
+        Assert.Single(vm.ComponentList, c => c.Item is string id && id == family).Selected = true;
+        flow.Session.IncompleteApps = true;
+        await vm.InspectCommand.ExecuteAsync(null);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        var saved = await StudioProfile.LoadAsync(ProfilePath);
+        Assert.Equal(Clipchamp, Assert.Single(saved.Components).Name);
+        Assert.Equal(family, Assert.Single(saved.FirstSignInFamilies));
+        Assert.Contains("incompleta", Assert.Single(flow.Dialogs.Errors));
+        flow.Dialogs.Errors.Clear();
+        flow.Session.IncompleteApps = false;
+        await vm.InspectCommand.ExecuteAsync(null);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(saved.Save(), (await StudioProfile.LoadAsync(ProfilePath)).Save());
+    }
+
+    [Fact]
+    public async Task IncompleteImportCannotChangeReviewedPlanOrDropPendingPackages()
+    {
+        await using var flow = new Workflow(ProfilePath);
+        var vm = flow.Model;
+        await vm.OpenCommand.ExecuteAsync(null);
+        await new StudioProfile { Components = [new("Appx", Clipchamp, false)] }.SaveAsync(ProfilePath);
+        flow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.True(vm.HasPendingRemovals);
+        await File.WriteAllTextAsync(ProfilePath, """{"Version":2,"Components":[{"Kind":"Feature","Name":"NetFx3"}]}""");
+        flow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Contains("Enable", Assert.Single(flow.Dialogs.Errors));
+        flow.Dialogs.Errors.Clear();
+        flow.Session.IncompleteApps = true;
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.Contains("incompleta", Assert.Single(flow.Dialogs.Errors));
+        flow.Dialogs.Errors.Clear();
+        Assert.Equal(2, flow.Dialogs.Questions.Count);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(Clipchamp, Assert.Single((await StudioProfile.LoadAsync(ProfilePath)).Components).Name);
+        flow.Session.IncompleteApps = false;
+        await vm.ScanAppsCommand.ExecuteAsync(null);
+        Assert.False(vm.HasProfileApps);
+        Assert.True(Assert.Single(vm.Components, c => c.Item is Component { Name: Clipchamp }).Selected);
     }
 
     [Fact]
@@ -488,6 +651,14 @@ public sealed class ImageWorkflowTests(Xunit.Abstractions.ITestOutputHelper outp
         workflow.Dialogs.Answers.Enqueue(true);
         await vm.LoadProfileCommand.ExecuteAsync(null);
         Assert.Equal(custom, Selected());
+        Array.Reverse(saved.StartPins!);
+        await saved.SaveAsync(ProfilePath);
+        workflow.Dialogs.Answers.Enqueue(true);
+        await vm.LoadProfileCommand.ExecuteAsync(null);
+        Assert.Equal(saved.StartPins, Selected());
+        Assert.Equal(Assert.Single(saved.Resolve()).Help.Technical, layout.Help.Technical);
+        await vm.SaveProfileCommand.ExecuteAsync(null);
+        Assert.Equal(saved.StartPins, (await StudioProfile.LoadAsync(ProfilePath)).StartPins);
         layout.Selected = false;
         await vm.SaveProfileCommand.ExecuteAsync(null);
         Assert.Null((await StudioProfile.LoadAsync(ProfilePath)).StartPins);

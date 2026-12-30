@@ -20,6 +20,14 @@ public sealed partial class StudioViewModel
     private IEnumerable<ComponentChange> SelectedProfileApps() =>
         profileApps.Where(row => row.Selected).Select(row => (ComponentChange)row.Item);
 
+    private List<ComponentChange> RequestedComponents() =>
+        Components.Where(row => row.Selected && row.Available).Select(row => (Component)row.Item)
+            .Select(item => new ComponentChange(item.Kind, item.Name, !item.Active))
+            .Concat(SelectedProfileApps()).ToList();
+
+    private List<string> RequestedFamilies() =>
+        observedExclusions.Concat(pendingFamilies).Where(row => row.Selected).Select(row => (string)row.Item).ToList();
+
     private void SetProfileApps(IReadOnlyList<ComponentChange> changes, IReadOnlyList<string> families)
     {
         if (!HasProfileApps && changes.Count == 0 && families.Count == 0) return;
@@ -38,7 +46,7 @@ public sealed partial class StudioViewModel
             string action = change.Enable ? "Ativar" : change.Kind == "Feature" ? "Desativar" : "Remover";
             string technical = $"Identidade no JSON • {change.Name}\n" +
                 $"DISM offline • {change.Kind} • {action}\nSomente após confirmação da identidade e do estado na edição selecionada.";
-            var help = Catalog.Package(change.Kind, change.Name, technical);
+            var help = Catalog.Package(change.Kind, change.Name, technical, change.Enable);
             help = help with
             {
                 Title = help.HasMetadata ? help.Title : name,
@@ -66,10 +74,27 @@ public sealed partial class StudioViewModel
         return report;
     }
 
+    private static bool MissingEvidence(ImageAppInventory scan, IEnumerable<ComponentChange> changes,
+        IEnumerable<string> missingFamilies) =>
+        ((scan.AppxIncomplete || scan.StagedIncomplete) && missingFamilies.Any()) ||
+        (scan.AppxIncomplete && changes.Where(c => c.Kind == "Appx").Select(c => c.Name)
+            .Except(scan.Apps.Select(c => c.Name), StringComparer.Ordinal).Any());
+
     private bool AcceptInspection(EditionInventory scan, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!HasProfileApps)
+        // Não oferecer descarte ou troca de versão se a fonte não confirmou a ausência.
+        var requested = RequestedComponents();
+        var families = RequestedFamilies();
+        var missingFamilies = families.Count == 0 ? [] :
+            families.Except(AppExclusions.ObservedFamilies(scan.Apps), StringComparer.OrdinalIgnoreCase).ToArray();
+        if (MissingEvidence(scan.Apps, requested, missingFamilies))
+        {
+            Log.Report(new("Aviso do inventário", scan.Apps.Warning ?? "Consulta incompleta."));
+            throw new InvalidDataException("Leitura incompleta dos aplicativos. A lista anterior e suas escolhas foram preservadas. " +
+                "Consulte o log e repita a conferência antes de gerar a imagem.");
+        }
+        if (requested.Count == 0 && families.Count == 0)
         {
             SetInventory(scan);
             return true;
@@ -77,27 +102,22 @@ public sealed partial class StudioViewModel
 
         // Uma edição com o mesmo nome e build pode conter versões Appx diferentes.
         // Mudar ou descartar pedidos exige consentimento antes de substituir a prévia.
-        var requested = new StudioProfile { Components = SelectedProfileApps().ToList() };
-        var plan = requested.MatchComponents(scan.Components, Unlock.Selected);
-        var observed = AppExclusions.ObservedFamilies(scan.Apps);
-        var families = pendingFamilies.Where(row => row.Selected).Select(row => (string)row.Item).ToArray();
-        var warnings = plan.Warnings.Concat(families.Except(observed, StringComparer.OrdinalIgnoreCase)
+        var plan = new StudioProfile { Components = requested }.MatchComponents(scan.Components, Unlock.Selected);
+        var warnings = plan.Warnings.Concat(missingFamilies
             .Select(f => "Família não confirmada na imagem. " + f)).ToArray();
         if (warnings.Length > 0)
         {
             foreach (var warning in warnings) Log.Report(new("Conferir apps", warning));
-            if (!dialogs.Confirm("Há diferenças entre a imagem e o JSON.\n\n" + DifferenceSummary(warnings) +
-                "\n\nAplicar as substituições indicadas e ignorar itens indisponíveis? Se recusar, os pedidos do perfil serão preservados."))
+            if (!dialogs.Confirm("A leitura da imagem difere das suas escolhas.\n\n" + DifferenceSummary(warnings) +
+                "\n\nAplicar as substituições indicadas e ignorar itens indisponíveis? Se recusar, a lista e as escolhas anteriores serão preservadas."))
             {
-                Log.Report(new("Conferir apps", "Escolhas do perfil preservadas. Nenhuma substituição aplicada."));
+                Log.Report(new("Conferir apps", "Escolhas anteriores preservadas. Nenhuma substituição aplicada."));
                 return false;
             }
         }
 
         ct.ThrowIfCancellationRequested();
-        SetInventory(scan, plan.Selected);
-        foreach (var row in observedExclusions)
-            if (families.Contains((string)row.Item, StringComparer.OrdinalIgnoreCase)) row.Selected = true;
+        SetInventory(scan, plan.Selected, families.Except(missingFamilies, StringComparer.OrdinalIgnoreCase));
         return true;
     }
 }

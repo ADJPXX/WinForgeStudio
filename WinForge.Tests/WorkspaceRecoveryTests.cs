@@ -304,6 +304,30 @@ public sealed class WorkspaceRecoveryTests : IDisposable, IProgress<MediaProgres
     private static extern bool CreateHardLinkW(string link, string existing, nint security);
 
     [Fact]
+    public void ReadOnlyCleanupDoesNotChangeAnExternalHardLink()
+    {
+        var copy = lab.CreateSubdirectory("temporaria");
+        string outside = Path.Combine(lab.FullName, "original");
+        string inside = Path.Combine(copy.FullName, "copia");
+        File.WriteAllText(outside, "intacto");
+        Assert.True(CreateHardLinkW(inside, outside, 0));
+        File.SetAttributes(outside, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Throws<IOException>(() => TemporaryTree.Delete(lab.FullName, copy.FullName));
+            Assert.True(File.GetAttributes(outside).HasFlag(FileAttributes.ReadOnly));
+            Assert.True(File.Exists(inside));
+            Assert.Equal("intacto", File.ReadAllText(outside));
+        }
+        finally { File.SetAttributes(outside, FileAttributes.Normal); }
+        File.Delete(inside);
+        File.WriteAllText(inside, "cópia independente");
+        File.SetAttributes(inside, FileAttributes.ReadOnly);
+        TemporaryTree.Delete(lab.FullName, copy.FullName);
+        Assert.False(Directory.Exists(copy.FullName));
+    }
+
+    [Fact]
     public async Task DiagnosticsRejectUntrustedAndBusyFilesWithoutPreventingOtherReads()
     {
         var hardlinked = Path.Combine(Interrupted(Current), WimMountManager.JournalName);

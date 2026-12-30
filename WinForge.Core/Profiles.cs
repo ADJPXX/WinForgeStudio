@@ -32,6 +32,25 @@ public sealed partial class StudioProfile
     public string? FeatureSource { get; init; }
     [JsonIgnore] public bool MigratedDiagnostics { get; private set; }
 
+    // O JSON exclui deliberadamente a senha e a confirmação de disco.
+    // A cópia em memória preserva esses dados somente durante a operação autorizada.
+    internal StudioProfile CaptureOperation()
+    {
+        if (Setup == null || Tweaks == null || Components == null || Apps == null || Drivers == null ||
+            Updates == null || FirstSignInApps == null || FirstSignInFamilies == null || Image is { Retained: null })
+            throw new InvalidDataException("O perfil contém uma seção ausente.");
+        return new StudioProfile
+        {
+            Version = Version, MigratedDiagnostics = MigratedDiagnostics,
+            Image = Image == null ? null : Image with { Retained = [.. Image.Retained] },
+            Tweaks = new(Tweaks, Tweaks.Comparer), StartPins = StartPins?.ToArray(),
+            Components = [.. Components], FirstSignInApps = [.. FirstSignInApps],
+            FirstSignInFamilies = [.. FirstSignInFamilies], Setup = Setup.Copy(),
+            Apps = [.. Apps], Drivers = [.. Drivers], Updates = [.. Updates], FeatureSource = FeatureSource,
+            NoPrompt = NoPrompt, Iso = Iso, Esd = Esd, SplitWim = SplitWim
+        };
+    }
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -60,6 +79,21 @@ public sealed partial class StudioProfile
             tag.ValueEquals(DiagnosticBundle.CurrentFormat))
             throw new InvalidDataException("Este JSON é um resumo sanitizado do diagnóstico. Abra o perfil original salvo em Salvar JSON.");
         RequireUniqueProperties(document.RootElement);
+        // Um bool ausente vira false no construtor posicional do .NET 8.
+        // Para Appx, isso autorizaria remover o pacote sem uma ação explícita.
+        if (document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty(nameof(Components), out var entries) && entries.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (var entry in entries.EnumerateArray())
+            {
+                index++;
+                if (entry.ValueKind != JsonValueKind.Object ||
+                    !entry.TryGetProperty(nameof(ComponentChange.Enable), out var action) ||
+                    action.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException($"Componente {index} do perfil sem ação válida. Informe Enable como true ou false.");
+            }
+        }
         var result = document.RootElement.Deserialize<StudioProfile>(Json) ?? throw new InvalidDataException("Perfil vazio.");
         var resolved = result.Resolve();
         result.MigratedDiagnostics = result.Tweaks.ContainsKey("diagnostics");
@@ -179,8 +213,12 @@ public sealed partial class StudioProfile
     public (Software[] Apps, string[] Warnings) PreviewApps(CancellationToken ct)
     {
         if (InvalidApps(Apps)) throw new InvalidDataException("Fila de programas inválida.");
-        var queue = new List<Software>();
+        ct.ThrowIfCancellationRequested();
+        var queue = new List<Software>(Apps.Count);
         var warnings = new List<string>();
+        // O mesmo instalador pode aparecer com vários argumentos. Reutilize só os
+        // metadados desta prévia, sem compartilhar a validação de hashes ou a fila.
+        var inspected = new Dictionary<string, (string Path, long Length)>(StringComparer.Ordinal);
         foreach (var reference in Apps)
         {
             ct.ThrowIfCancellationRequested();
@@ -194,8 +232,14 @@ public sealed partial class StudioProfile
             }
             try
             {
-                var path = Provision.RequireLocal(reference.Source, importing: true);
-                if (new FileInfo(path).Length == 0 || reference.Sha256.Length != 64 || !reference.Sha256.All(char.IsAsciiHexDigit))
+                if (!inspected.TryGetValue(reference.Source, out var info))
+                {
+                    string local = Provision.RequireLocal(reference.Source, importing: true);
+                    info = (local, new FileInfo(local).Length);
+                    inspected.Add(reference.Source, info);
+                }
+                string path = info.Path;
+                if (info.Length == 0 || reference.Sha256.Length != 64 || !reference.Sha256.All(char.IsAsciiHexDigit))
                 {
                     warnings.Add($"Arquivo vazio ou sem SHA-256 válido. Adicione novamente {path}.");
                     continue;

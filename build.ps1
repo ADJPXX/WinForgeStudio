@@ -35,9 +35,32 @@ try {
     Invoke-WinForgeDotnet (@('build','WinForgeStudio.sln','-c',$Configuration,'--no-restore') + $common)
     # O SDK da maquina pode ser mais novo. O testhost leva o runtime .NET 8 x64 da aplicacao.
     $env:DOTNET_ROLL_FORWARD = $null
+    # Um testhost sem testes descobertos pode devolver codigo zero. Exigir o TRX desta execucao.
+    $results = Join-Path $PSScriptRoot 'artifacts\tests'
+    $testName = 'WinForge-' + [Guid]::NewGuid().ToString('N') + '.trx'
+    $current = Join-Path $results $testName
     Invoke-WinForgeDotnet (@('test','WinForge.Tests\WinForge.Tests.csproj','-c',$Configuration,
         '-r','win-x64','-p:SelfContained=true','--logger','console;verbosity=normal',
-        '--logger','trx;LogFileName=WinForge.trx','--results-directory',(Join-Path $PSScriptRoot 'artifacts\tests')) + $common)
+        '--logger',"trx;LogFileName=$testName",'--results-directory',$results) + $common)
+    if (-not [IO.File]::Exists($current)) { throw "Relatorio TRX ausente nesta execucao. $current" }
+    $reader = [Xml.XmlReader]::Create($current)
+    try {
+        $document = [Xml.XmlDocument]::new()
+        $document.XmlResolver = $null
+        $document.Load($reader)
+    } finally { $reader.Dispose() }
+    $summary = $document.TestRun.ResultSummary
+    $counters = $summary.Counters
+    $passed = [int]$counters.passed
+    if ($summary.outcome -cne 'Completed' -or $passed -lt 1 -or [int]$counters.failed -ne 0 -or
+        [int]$counters.executed -ne $passed -or [int]$counters.total -ne $passed -or
+        $document.SelectNodes("/*[local-name()='TestRun']/*[local-name()='Results']/*[local-name()='UnitTestResult' and @outcome='Passed']").Count -ne $passed) {
+        throw "Relatorio TRX sem aprovacao de todos os testes. $current"
+    }
+    # Manter o caminho documentado somente para uma suite completa.
+    $latest = Join-Path $results 'WinForge.trx'
+    if ([IO.File]::Exists($latest)) { [IO.File]::Replace($current, $latest, [NullString]::Value) }
+    else { [IO.File]::Move($current, $latest) }
     $env:DOTNET_ROLL_FORWARD = $previous
     Invoke-WinForgeDotnet @('run','--project','tools\WinForge.HandleCheck\WinForge.HandleCheck.csproj',
         '-c',$Configuration,'--no-build','--no-restore','--','--quick')

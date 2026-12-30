@@ -280,6 +280,38 @@ public sealed class WindowsIsoTests : IDisposable
         Assert.Empty(Directory.GetFiles(folder.FullName));
     }
 
+    [Theory]
+    [InlineData("autounattend.xml", false)]
+    [InlineData(@"sources\$OEM$\$1\Setup\Apps\001.msi", false)]
+    [InlineData(@"sources\$OEM$\$$\Setup\Scripts\WinForge.json", true)]
+    public async Task ChangedOrMissingStagedFilesCannotBePublishedEvenWhenTheUdfMatchesTheFolder(string relative, bool missing)
+    {
+        var source = Path.Combine(folder.FullName, "local.msi");
+        await File.WriteAllBytesAsync(source, RandomNumberGenerator.GetBytes(4097));
+        var app = await Provision.LocalAsync(source, default);
+        var prepared = await Provision.StageMediaAsync(Media, new() { AcceptEula = true }, "x64", [app], [], new Progress<string>(), default);
+        Assert.Equal(app.Sha256, Assert.Single(prepared.Installers).Sha256);
+        string path = Path.Combine(Media, relative);
+        var bytes = await File.ReadAllBytesAsync(path);
+        if (missing) File.Delete(path);
+        else
+        {
+            var changed = bytes.ToArray();
+            changed[^1] ^= 1;
+            await File.WriteAllBytesAsync(path, changed);
+        }
+
+        var engine = new MediaEngine();
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            engine.MasterAsync(Media, Output, false, new(IsoWriter.Imapi2), default, prepared: prepared.FileHashes));
+        Assert.Contains(relative, error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(Output));
+        Assert.Empty(Directory.GetFiles(folder.FullName, "*.iso"));
+        await File.WriteAllBytesAsync(path, bytes);
+        var digest = await engine.MasterAsync(Media, Output, false, new(IsoWriter.Imapi2), default, prepared: prepared.FileHashes);
+        Assert.Equal(digest, Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(Output))));
+    }
+
     [Fact]
     public async Task InvalidOptionsAreRejectedBeforeCreatingTheOutputFolder()
     {

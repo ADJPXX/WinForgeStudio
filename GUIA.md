@@ -83,7 +83,7 @@ Escolha a edição principal em **Imagem** e clique em **Ver apps** ou entre em 
 
 - **Conferir apps** permite escolher a mídia se necessário e antecipar a conferência. O WinForge consulta também recursos e pacotes quando o perfil os solicita. Se você recusar as substituições ou a exclusão de itens indisponíveis, os pedidos originais ficam preservados.
 - Ao gerar, o WinForge confere o lote na cópia de trabalho após integrar as atualizações. Identidade explícita ausente ou incompatível, componente protegido e estado inválido interrompem a operação. Uma seleção condicional do catálogo pode simplesmente não ser encontrada.
-- **Atualizar apps** força nova leitura. Use **Ler recursos e pacotes** para renovar o inventário completo.
+- **Atualizar apps** força nova leitura. Se a versão mudar ou uma família selecionada desaparecer, confira as diferenças antes de aceitar. Recusar conserva a lista anterior e as escolhas, inclusive ao salvar o JSON. Se a leitura estiver incompleta e faltar um item selecionado, o WinForge mantém a seleção e orienta repetir a consulta. Use **Ler recursos e pacotes** para renovar o inventário completo.
 
 O percentual exibido pertence à etapa indicada. Durante a montagem ou desmontagem, o DISM pode demorar a atualizar esse número. Após 15 segundos sem atualização, o console informa o tempo da etapa e mantém o último percentual real.
 
@@ -173,7 +173,7 @@ Antes do teste, confirme que nenhum usuário depende do backup ou da sincroniza�
 ## Programas
 
 1. Adicione um EXE, MSI, MSIX, BAT ou PS1 local ou um item do catálogo. Use arquivos regulares em unidade local, fora da área temporária e sem links ou junções. O WinForge calcula o SHA-256 e examina o início do arquivo sem executá-lo. Só copia o arquivo escolhido, com nome numérico. Inclua os pré-requisitos separadamente.
-2. Confirme os argumentos silenciosos com o fornecedor. O WinForge aceita até 2.048 caracteres, exige aspas balanceadas e restringe operadores de shell, variáveis e quebras de linha. Evite ajuda, prompts e reinício forçado. Para MSI, a fila já fornece `/i` e o pacote. Use opções adicionais como `/qn /norestart`. Mantenha segredos fora dos argumentos.
+2. Confirme os argumentos silenciosos com o fornecedor. O WinForge aceita até 2.048 caracteres, exige aspas balanceadas e restringe operadores de shell, variáveis e quebras de linha. Evite ajuda, prompts e reinício forçado. Para MSI, a fila já fornece `/i` e o pacote. Use opções adicionais como `/qn /norestart`. Em SetupComplete, uma opção silenciosa precisa ser um argumento separado. Se o WinGet entregar um MSI, o WinForge aplica o padrão do MSI ou verifica os argumentos que você personalizou. Mantenha segredos fora dos argumentos.
 3. Arraste os itens ou use os controles de ordem. Posicione as bibliotecas antes dos programas que dependem delas. A ordem é definida por você. Não há resolução automática de dependências.
 4. Escolha quando executar a fila. Em **Prazo por item em minutos**, deixe o campo em branco para usar 60 ou informe um inteiro de 1 a 360. Revise a ordem em **Construir**.
 
@@ -190,7 +190,8 @@ O DirectX de junho de 2010 e o [Visual C++ AIO de terceiros](https://github.com/
 
 A ISO recebe os arquivos em `sources\$OEM$\$1\Setup\Apps`. No destino, `%SystemRoot%\Setup\Scripts\WinForge.ps1` lê `WinForge.json` da mesma pasta, verifica o SHA-256 das cópias e executa um item por vez. Revise os scripts BAT e PS1 integralmente. Eles podem ter acesso elevado. Uma política do Windows pode impedir a execução.
 
-- Abra `%SystemRoot%\Temp\WinForge_Setup.log`. Se o nome já existir, procure `WinForge_Setup-<identificador>.log`. O registro em `%SystemRoot%\Setup\Scripts\WinForge.log` também indica o caminho usado.
+- Antes de retomar, instalar ou limpar as cópias, o script compara o SHA-256 do manifesto `WinForge.json` com o valor registrado na preparação. A ausência ou alteração do manifesto interrompe a fila na etapa 0. Restaure os arquivos da mídia de confiança ou gere a ISO novamente. Essa comparação detecta divergências entre os dois arquivos. Se o script e o manifesto forem substituídos juntos, ela não comprova a origem. O perfil da interface tem outro formato.
+- Abra `%SystemRoot%\Temp\WinForge_Setup.log`. Se o nome já existir, procure `WinForge_Setup-<identificador>.log`. O registro secundário em `%SystemRoot%\Setup\Scripts\WinForge.log` também indica o caminho usado. Se a gravação secundária falhar, confira o aviso e o resultado da fila no log principal.
 - O código `0` indica sucesso e `3010` registra reinicialização pendente. Uma falha ou prazo esgotado interrompe a fila. Verifique o estado do aplicativo e seus processos antes de repetir. Uma nova execução do mesmo plano pula as etapas já confirmadas pelos marcadores `.done`.
 - As cópias ficam em `%SystemDrive%\Setup\Apps`. Com **Excluir instaladores só após o sucesso de toda a fila**, o script confere cada hash novamente e preserva o arquivo que mudou. Alguns programas dependem dessas cópias para reparo. Uma falha na instalação mantém a fila inteira. Uma falha durante a limpeza pode deixar algumas cópias.
 - O prazo abrange o instalador e os descendentes vinculados ao Job Object. Operações delegadas a serviços externos, como Windows Installer ou AppXSVC, podem continuar. Confira a situação do pacote antes de executar a fila novamente.
@@ -250,6 +251,10 @@ Os [quatro perfis rápidos](WinForge.KnowledgeBase/Presets.json) substituem as e
 
 Ao editar um perfil manualmente, defina cada propriedade JSON uma única vez. O aplicativo recusa campos duplicados para evitar interpretações ambíguas. Ao salvar, ele grava uma cópia temporária na mesma pasta e só substitui o arquivo anterior depois de concluir a escrita.
 
+Em um perfil editado manualmente, cada item de `Components` precisa do campo `Enable` com valor booleano. `true` ativa um recurso compatível. `false` desativa um recurso ou solicita a remoção de um pacote. Se a ação faltar, o WinForge recusa o perfil e preserva suas escolhas. O valor `0` dos ajustes em `Tweaks` segue a convenção anterior.
+
+Para salvar perfis, exportar logs ou gravar o script de inventário, escolha uma pasta local sem links, junções ou arquivos sob demanda. Ao abrir um perfil misto, os itens já reconhecidos ficam selecionados na imagem. Só os demais aguardam conferência. Você pode alterar a seleção antes de usar **Conferir apps**. A ordem de fixados definida no JSON é preservada.
+
 ![Tela de perfis, com comandos de gravação e abertura de arquivos JSON](docs/perfis.png)
 
 Ao carregar um perfil antigo, o aplicativo converte os identificadores conhecidos. O ajuste legado `diagnostics` usava o nível 1 de diagnóstico. Seu sucessor, `priv-minimize-diagnostic-data`, solicita o nível 0 nas edições compatíveis. Recuse a confirmação para importar o restante do perfil sem essa alteração. Se um arquivo contiver os dois nomes para a mesma opção, corrija a duplicação antes de importá-lo.
@@ -274,9 +279,9 @@ No relatório da ISO, `IsoMastering` identifica o gravador, os bytes e se a segu
 
 A ISO usa UDF 1.02 e entradas BIOS e UEFI. A opção de iniciar sem pedir confirmação vale só para UEFI e depende de `efisys_noprompt.bin`. Se faltar na mídia, o programa procura um carregador compatível no Windows x64 ou no ADK. Se nenhum for encontrado, desmarque a opção. Confira a procedência no log e teste com Secure Boot. Evite manter a ISO como primeira opção após o início da instalação para prevenir um ciclo de reinicializações.
 
-Escolha uma saída nova fora da pasta de trabalho. Antes de publicar a ISO, o WinForge verifica o catálogo El Torito, os carregadores e os hashes de arquivos críticos dentro da UDF, inclusive `boot.wim` e as imagens de instalação. Teste o boot na VM.
+Escolha uma saída nova fora da pasta de trabalho. Antes de publicar a ISO, o WinForge confere o catálogo El Torito, os carregadores, os arquivos críticos do Setup, `boot.wim` e as imagens de instalação dentro da UDF. Para os arquivos que o WinForge gera, ele compara o conteúdo gravado com os hashes calculados ao preparar o XML, a fila e os instaladores. Se algum desses arquivos mudar antes da gravação ou faltar na ISO, o WinForge interrompe a geração. Teste o boot na VM.
 
-Para ISO, WIM e ESD, guarde o SHA-256 exibido e o relatório ao lado da saída, por exemplo `WinForge.iso.report.json`. O relatório inclui os índices, as durações, os avisos, as alterações offline e os itens agendados. `Scheduled` significa que a execução no destino ainda precisa ser conferida. `RemovalVerified` se refere à consulta do provisionamento offline. Se o relatório já existir ou sua gravação falhar, consulte o aviso no log. A mídia já publicada é mantida. Confira o hash antes de associar um relatório à saída.
+Para ISO, WIM e ESD, guarde o SHA-256 exibido e o relatório ao lado da saída, por exemplo `WinForge.iso.report.json`. O relatório inclui os índices, as durações, os avisos, as alterações offline e os itens agendados. `Scheduled` significa que a execução no destino ainda precisa ser conferida. `RemovalVerified` se refere à consulta do provisionamento offline. Para recursos opcionais e sob demanda, `StateVerified` indica que o DISM confirmou o estado solicitado. `PendingBoot` exige nova conferência após iniciar o Windows. O campo `FinalState` registra a resposta do DISM. Um estado incompatível interrompe a geração antes de salvar a edição. Se o relatório já existir ou sua gravação falhar, consulte o aviso no log. A mídia já publicada é mantida. Confira o hash antes de associar um relatório à saída.
 
 Para conferir uma cópia, ajuste o caminho e compare o resultado com o hash salvo na geração.
 

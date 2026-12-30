@@ -3,6 +3,17 @@ namespace WinForge.Core;
 /// <summary>Exclui exclusivamente cópias temporárias, sem seguir links nem atravessar montagens.</summary>
 internal static class TemporaryTree
 {
+    internal static bool Exists(string path)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        MediaPathLease.CheckEntry(path, attributes);
+        if (!attributes.HasFlag(FileAttributes.Directory))
+            throw new IOException("Um arquivo substituiu a pasta temporária. " + path);
+        return true;
+    }
+
     internal static void Delete(string parent, string target, bool workspace = false)
     {
         parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
@@ -10,7 +21,7 @@ internal static class TemporaryTree
         if (!string.Equals(Path.GetDirectoryName(target), parent, StringComparison.OrdinalIgnoreCase) ||
             Path.GetFileName(target).StartsWith("mount-", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Destino fora da área temporária autorizada.");
-        if (!Directory.Exists(target)) return;
+        if (!Exists(target)) return;
         if (File.GetAttributes(parent).HasFlag(FileAttributes.ReparsePoint))
             throw new IOException("A pasta de trabalho foi redirecionada.");
         using (var lease = workspace ? WimMountManager.Acquire(target) : null)
@@ -42,12 +53,13 @@ internal static class TemporaryTree
                             throw new IOException("A pasta de montagem foi preservada para recuperação.");
                     }
                     if (attributes.HasFlag(FileAttributes.Directory)) pending.Push((path, false));
-                    else
+                    else if (attributes.HasFlag(FileAttributes.ReadOnly))
                     {
-                        if (attributes.HasFlag(FileAttributes.ReadOnly))
-                            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
-                        File.Delete(path);
+                        // Limpar o atributo pelo nome também alteraria os demais hard links.
+                        using var entry = new ResidueEntry(path, delete: true);
+                        entry.Delete();
                     }
+                    else File.Delete(path);
                 }
             }
         }

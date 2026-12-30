@@ -51,12 +51,23 @@ internal sealed class MediaPathLease : IDisposable
             directory: true, create);
 
     internal static MediaPathLease Folder(string directory, bool create = false) =>
-        Open(LocalPath(directory), directory: true, create);
+        Folder(directory, out _, create);
+
+    internal static MediaPathLease Folder(string directory, out string full, bool create = false)
+    {
+        full = LocalPath(directory);
+        return Open(full, directory: true, create);
+    }
+
+    internal static MediaPathLease ForFile(string path, out string full)
+    {
+        full = LocalPath(path);
+        return Open(full, directory: false);
+    }
 
     internal static string Validate(string path)
     {
-        string full = LocalPath(path);
-        using var lease = Open(full, directory: false);
+        using var lease = ForFile(path, out string full);
         return full;
     }
 

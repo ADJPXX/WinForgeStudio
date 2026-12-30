@@ -9,6 +9,12 @@ public static partial class Provision
 {
     private sealed record Job(string Name, string Kind, string File, string Arguments, string Sha256);
 
+    internal static bool IsQueueFile(string name)
+    {
+        int dot = name.IndexOf('.');
+        return dot >= 3 && name.AsSpan(0, dot).IndexOfAnyExceptInRange('0', '9') < 0 && Supported(name);
+    }
+
     // O hash é calculado sobre os mesmos blocos enviados à cópia, sem reler instaladores de vários GB.
     private static async Task<string> CopyWithHashAsync(Stream input, Stream output, CancellationToken ct)
     {
@@ -28,7 +34,17 @@ public static partial class Provision
         finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
-    private static async Task<Job> StageAsync(Software app, string destination, int index, string? winget,
+    internal static string DownloadedArguments(Software app, string extension, bool setupComplete)
+    {
+        var known = Catalog.Single(c => c.Source == app.Source);
+        if (extension == ".exe") return app.Arguments;
+        if (extension != ".msi") throw new InvalidDataException($"Formato inesperado no download de {app.Name}.");
+        string flags = known.Arguments == app.Arguments ? MsiArgs : app.Arguments;
+        ValidateInstallerFlags(app.Name, InstallerTokens(app.Name, flags, false), msi: true, setupComplete);
+        return flags;
+    }
+
+    private static async Task<Job> StageAsync(Software app, string destination, int index, string? winget, bool setupComplete,
         IProgress<string> log, CancellationToken ct)
     {
         var known = Catalog.SingleOrDefault(c => c.Source == app.Source);
@@ -43,17 +59,20 @@ public static partial class Provision
                 Directory.CreateDirectory(temp);
                 source = await DownloadAsync(app, temp, winget, log, ct).ConfigureAwait(false);
             }
-            else RequireLocal(source);
+            else source = RequireLocal(source);
+            using var sourceParent = MediaPathLease.Parent(source);
             ct.ThrowIfCancellationRequested();
             string ext = Path.GetExtension(source).ToLowerInvariant();
             string file = $"{index:D3}{ext}";
             string target = Path.Combine(destination, file);
-            string flags = known != null && ext == ".msi" && known.Arguments == app.Arguments ? MsiArgs : app.Arguments;
-            log.Report($"Preparando {app.Name} → Setup\\Apps\\{file}");
-            ct.ThrowIfCancellationRequested();
+            string flags = known != null ? DownloadedArguments(app, ext, setupComplete) : app.Arguments;
             const FileOptions mode = FileOptions.Asynchronous | FileOptions.SequentialScan;
             await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1, mode);
+            MediaPathLease.VerifyHandle(input.SafeFileHandle, source);
+            log.Report($"Preparando {app.Name} → Setup\\Apps\\{file}");
+            ct.ThrowIfCancellationRequested();
             await using var copy = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, mode);
+            MediaPathLease.VerifyHandle(copy.SafeFileHandle, target);
             string sha = await CopyWithHashAsync(input, copy, ct).ConfigureAwait(false);
             if (copy.Length == 0 || copy.Length != input.Length ||
                 (app.Sha256.Length > 0 && !sha.Equals(app.Sha256, StringComparison.OrdinalIgnoreCase)))
@@ -70,7 +89,10 @@ public static partial class Provision
         }
     }
 
-    private static async Task WriteNew(string path, string content, Encoding encoding, CancellationToken ct)
+    private static byte[] Encode(string content, Encoding encoding) =>
+        [.. encoding.GetPreamble(), .. encoding.GetBytes(content)];
+
+    private static async Task WriteNew(string path, byte[] content, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         // Nunca publicar um XML de instalação incompleto ou um script truncado.
@@ -81,8 +103,8 @@ public static partial class Provision
             await using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
             {
                 created = true;
-                await using var writer = new StreamWriter(file, encoding);
-                await writer.WriteAsync(content.AsMemory(), ct).ConfigureAwait(false);
+                MediaPathLease.VerifyHandle(file.SafeFileHandle, pending);
+                await file.WriteAsync(content, ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
             File.Move(pending, path, overwrite: false);
@@ -97,13 +119,16 @@ public static partial class Provision
     // Valida a origem antes do DISM e revalida a cópia imediatamente antes de gravá-la.
     internal static void ValidateMedia(string mediaRoot, string arch, IReadOnlyList<Software> apps, bool hasQueue)
     {
+        using var root = MediaPathLease.Folder(mediaRoot, out string directory);
+        ValidateLayout(directory, arch, apps, hasQueue);
+    }
+
+    private static void ValidateLayout(string mediaRoot, string arch, IReadOnlyList<Software> apps, bool hasQueue)
+    {
         if (Architecture(arch) != "amd64" && apps.Any(app => Catalog.Any(c => c.Source == app.Source)))
             throw new InvalidOperationException("Os downloads do catálogo são para Windows x64. Adicione instaladores locais compatíveis com a edição escolhida.");
 
-        mediaRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mediaRoot));
         string sources = Path.Combine(mediaRoot, "sources");
-        if (File.GetAttributes(mediaRoot).HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException("A raiz da mídia não pode ser um link.");
         if (!Directory.Exists(sources)) throw new DirectoryNotFoundException("A mídia precisa de uma pasta sources.");
         string oem = Path.Combine(sources, "$OEM$");
         string payload = Path.Combine(oem, "$1", "Setup", "Apps");
@@ -137,22 +162,39 @@ public static partial class Provision
     }
 
     /// <summary>Trabalha em cópia descartável da mídia. Uma falha aborta a publicação da ISO.</summary>
-    public static async Task WriteAsync(string mediaRoot, SetupOptions o, string arch, IReadOnlyList<Software> apps,
+    public static Task WriteAsync(string mediaRoot, SetupOptions o, string arch, IReadOnlyList<Software> apps,
+        IReadOnlyList<string> commands, IProgress<string> progress, CancellationToken ct) =>
+        StageMediaAsync(mediaRoot, o, arch, apps, commands, progress, ct);
+
+    // As referências existem só durante a geração. Apenas os hashes dos instaladores vão ao relatório.
+    internal static async Task<(IReadOnlyDictionary<string, string> FileHashes, Software[] Installers)> StageMediaAsync(
+        string mediaRoot, SetupOptions o, string arch, IReadOnlyList<Software> selected,
         IReadOnlyList<string> commands, IProgress<string> progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         // O IProgress pode entregar notificações síncronas e alterar a fila do chamador.
-        apps = apps.ToArray();
+        var apps = selected.ToArray();
         commands = commands.ToArray();
         Validate(o, apps, commands);
-        bool hasQueue = commands.Count > 0 || apps.Count > 0;
-        ValidateMedia(mediaRoot, arch, apps, hasQueue);
-        string oem = Path.Combine(mediaRoot, "sources", "$OEM$");
+        bool hasQueue = commands.Count > 0 || apps.Length > 0;
+        // As notificações podem provocar trocas de pasta durante a cópia. Proteger
+        // a raiz antes de validá-la e os descendentes até a última publicação.
+        using var root = MediaPathLease.Folder(mediaRoot, out string directory);
+        ValidateLayout(directory, arch, apps, hasQueue);
+        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        async Task StoreAsync(string path, byte[] bytes)
+        {
+            await WriteNew(path, bytes, ct).ConfigureAwait(false);
+            hashes.Add(Path.GetRelativePath(directory, path), Convert.ToHexString(SHA256.HashData(bytes)));
+        }
+
+        string oem = Path.Combine(directory, "sources", "$OEM$");
         string payload = Path.Combine(oem, "$1", "Setup", "Apps");
         string scripts = Path.Combine(oem, "$$", "Setup", "Scripts");
-        string answer = Path.Combine(mediaRoot, "autounattend.xml");
+        string answer = Path.Combine(directory, "autounattend.xml");
         string complete = Path.Combine(scripts, "SetupComplete.cmd");
-        bool setupComplete = o.SetupComplete, showProgress = o.ShowProgress;
+        bool setupComplete = o.SetupComplete, showProgress = o.ShowProgress, cleanup = o.CleanupInstallers;
+        int timeout = TimeoutMinutes(o);
         var xml = Xml(o, arch, hasQueue, preview: false);
         if (hasQueue)
         {
@@ -160,38 +202,45 @@ public static partial class Provision
             foreach (var command in commands)
                 foreach (var step in command.Split(" && ", StringSplitOptions.None))
                     jobs.Add(new("Energia", "power", "", step["powercfg.exe ".Length..], ""));
-            if (apps.Count > 0) Directory.CreateDirectory(payload);
+            using var scriptsLease = MediaPathLease.Folder(scripts, create: true);
+            using var payloadLease = apps.Length > 0 ? MediaPathLease.Folder(payload, create: true) : null;
             string? winget = null;
-            for (int i = 0; i < apps.Count; i++)
+            for (int i = 0; i < apps.Length; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                progress.Report($"Programa {i + 1} de {apps.Count} • {apps[i].Name}");
+                progress.Report($"Programa {i + 1} de {apps.Length} • {apps[i].Name}");
                 ct.ThrowIfCancellationRequested();
                 if (apps[i].Source.StartsWith(WingetPrefix, StringComparison.Ordinal))
                     winget ??= await WingetPath(ct).ConfigureAwait(false);
-                jobs.Add(await StageAsync(apps[i], payload, i + 1, winget, progress, ct).ConfigureAwait(false));
+                var job = await StageAsync(apps[i], payload, i + 1, winget, setupComplete, progress, ct).ConfigureAwait(false);
+                jobs.Add(job);
+                hashes.Add(Path.GetRelativePath(directory, Path.Combine(payload, job.File)), job.Sha256);
+                // No WinGet o hash da versão entregue só é conhecido depois do download.
+                apps[i] = apps[i] with { Sha256 = job.Sha256 };
             }
 
             // O JSON é lido como dados. Nenhum argumento ou nome de arquivo é interpolado no código.
             ct.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(scripts);
             var manifest = JsonSerializer.Serialize(new
             {
-                Show = showProgress, TimeoutMinutes = TimeoutMinutes(o), Cleanup = o.CleanupInstallers, Jobs = jobs
+                Show = showProgress, TimeoutMinutes = timeout, Cleanup = cleanup, Jobs = jobs
             }, new JsonSerializerOptions { WriteIndented = true });
-            await WriteNew(Path.Combine(scripts, "WinForge.json"), manifest, Encoding.UTF8, ct).ConfigureAwait(false);
-            await WriteNew(Path.Combine(scripts, "WinForge.ps1"), QueueScript, Encoding.UTF8, ct).ConfigureAwait(false);
+            // O marcador de retomada e o script devem identificar os mesmos bytes, inclusive o BOM.
+            byte[] encoded = Encode(manifest, Encoding.UTF8);
+            await StoreAsync(Path.Combine(scripts, "WinForge.json"), encoded).ConfigureAwait(false);
+            await StoreAsync(Path.Combine(scripts, "WinForge.ps1"), Encode(QueueScript(encoded), Encoding.UTF8)).ConfigureAwait(false);
             if (setupComplete)
-                await WriteNew(complete, "@echo off\r\n" + Runner + ScriptArg + "\r\nexit /b %ERRORLEVEL%\r\n", Encoding.ASCII, ct).ConfigureAwait(false);
+                await StoreAsync(complete, Encode("@echo off\r\n" + Runner + ScriptArg + "\r\nexit /b %ERRORLEVEL%\r\n", Encoding.ASCII)).ConfigureAwait(false);
             progress.Report(setupComplete ? "Fila em SetupComplete.cmd preparada." : "Fila preparada para o primeiro logon.");
         }
         if (xml.Length > 0)
         {
             ct.ThrowIfCancellationRequested();
-            await WriteNew(answer, xml, Encoding.UTF8, ct).ConfigureAwait(false);
+            await StoreAsync(answer, Encode(xml, Encoding.UTF8)).ConfigureAwait(false);
             progress.Report("Autounattend.xml gravado na raiz da mídia.");
         }
         ct.ThrowIfCancellationRequested();
+        return (hashes, apps);
     }
 
     private static string InstallerJobSource()
@@ -202,7 +251,13 @@ public static partial class Provision
         return reader.ReadToEnd();
     }
 
-    internal static string QueueScript =>
+    private static string AllowedPowerOptions => string.Join(", ", new[]
+    {
+        WinForge.KnowledgeBase.Catalog.HibernateCommand, WinForge.KnowledgeBase.Catalog.PerformanceCommand
+    }.SelectMany(command => command.Split(" && ")).Select(step => "'" + step["powercfg.exe ".Length..] + "'"));
+
+    internal static string QueueScript(byte[] manifest) =>
+        "$expectedPlan = '" + Convert.ToHexString(SHA256.HashData(manifest)) + "'\r\n" +
         """
         # Requer Windows PowerShell 5.1. A fila é sequencial. Uma falha impede iniciar dependentes.
         $ErrorActionPreference = 'Stop'
@@ -210,11 +265,40 @@ public static partial class Provision
         Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
         $log = Join-Path $env:SystemRoot 'Temp\WinForge_Setup.log'
         $manifest = Join-Path $PSScriptRoot 'WinForge.json'
-        $planId = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
-        $state = Join-Path $PSScriptRoot ("WinForge-" + $planId)
+        $plan = $null
+        $powerOptions = @(
+        """ + "\n" + AllowedPowerOptions + "\n" + """
+        )
         $bin = Join-Path $env:SystemRoot 'System32'
         $apps = Join-Path $env:SystemDrive 'Setup\Apps'
-        $plan = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        function Assert-QueuePlan($value) {
+            if ($value -isnot [pscustomobject] -or $value.Show -isnot [bool] -or $value.Cleanup -isnot [bool] -or
+                ($value.TimeoutMinutes -isnot [int] -and $value.TimeoutMinutes -isnot [long]) -or
+                $value.TimeoutMinutes -lt 1 -or $value.TimeoutMinutes -gt 360 -or
+                $value.Jobs -isnot [array] -or $value.Jobs.Count -eq 0) {
+                throw 'Manifesto inválido ou sem tarefas. Confira WinForge.json na mídia e gere a fila novamente.'
+            }
+            $position = 0
+            foreach ($job in $value.Jobs) {
+                $position++
+                if ($job -isnot [pscustomobject] -or $job.Name -isnot [string] -or [string]::IsNullOrWhiteSpace($job.Name) -or
+                    $job.Name -match '\p{Cc}' -or $job.Kind -isnot [string] -or $job.File -isnot [string] -or
+                    $job.Arguments -isnot [string] -or $job.Sha256 -isnot [string]) {
+                    throw "Dados inválidos na tarefa $position de WinForge.json."
+                }
+                if ($job.Kind -eq 'power') {
+                    if ($job.File -ne '' -or $job.Sha256 -ne '' -or $job.Arguments -notin $powerOptions) {
+                        throw "Ação de energia desconhecida na tarefa $position."
+                    }
+                    continue
+                }
+                $type = if ($job.Kind -eq 'directx') { 'exe' } else { $job.Kind }
+                if ($job.File -notmatch '\A[0-9]{3,}\.(exe|msi|msix|bat|ps1)\z' -or
+                    [IO.Path]::GetExtension($job.File) -ne ('.' + $type) -or $job.Sha256 -notmatch '\A[0-9A-Fa-f]{64}\z') {
+                    throw "Arquivo, tipo ou SHA-256 inválido na tarefa $position de WinForge.json."
+                }
+            }
+        }
         function Assert-LocalPath([string]$file) {
             $path = $file
             while ($path) {
@@ -226,8 +310,20 @@ public static partial class Provision
         }
         function Write-SetupLog([string]$message) {
             $line = "{0:s} {1}" -f (Get-Date), $message
-            Add-Content -LiteralPath (Join-Path $PSScriptRoot 'WinForge.log') -Value $line -Encoding UTF8
             if ($writer) { $writer.WriteLine($line) }
+            if (-not $script:mirrorFailed) {
+                try {
+                    $mirror = Join-Path $PSScriptRoot 'WinForge.log'
+                    if (Test-Path -LiteralPath $mirror) { Assert-LocalPath $mirror }
+                    Add-Content -LiteralPath $mirror -Value $line -Encoding UTF8 -ErrorAction Stop
+                } catch {
+                    $script:mirrorFailed = $true
+                    $warning = "Não foi possível atualizar WinForge.log. Consulte o log principal. " + $_.Exception.GetType().Name
+                    if ($writer) { $writer.WriteLine($warning) }
+                    else { [Console]::Error.WriteLine($line) }
+                    Write-Warning $warning
+                }
+            }
             if ($plan.Show) { Write-Host $message }
         }
         function Invoke-Installer([string]$program, [string]$flags, [bool]$msix = $false) {
@@ -251,16 +347,35 @@ public static partial class Provision
             elseif ($code -ne 0) { throw "Falha no instalador, código $code." }
         }
         $index = 0
+        $script:mirrorFailed = $false
         $writer = $null
         $guard = $null
         $mutex = $null
         $ownsMutex = $false
         try {
-            $guard = [IO.File]::Open("$state.lock",'OpenOrCreate','ReadWrite','None')
             # Não anexar dados elevados a um nome preexistente numa pasta compartilhada.
             if (Test-Path -LiteralPath $log) { $log = Join-Path $env:SystemRoot ("Temp\WinForge_Setup-" + [Guid]::NewGuid().ToString('N') + '.log') }
             $writer = [IO.StreamWriter]::new([IO.File]::Open($log,'CreateNew','Write','Read'),[Text.Encoding]::UTF8)
             $writer.AutoFlush = $true
+            if (-not [IO.File]::Exists($manifest)) { throw 'WinForge.json ausente ou inacessível. Confira a mídia de instalação.' }
+            Assert-LocalPath $manifest
+            $inputFile = [IO.File]::OpenRead($manifest)
+            try {
+                $planId = (Get-FileHash -InputStream $inputFile -Algorithm SHA256).Hash
+                if ($planId -cne $expectedPlan) {
+                    throw 'SHA-256 de WinForge.json divergente. Restaure a fila da mídia original ou gere a ISO novamente.'
+                }
+                $inputFile.Position = 0
+                $reader = [IO.StreamReader]::new($inputFile,[Text.UTF8Encoding]::new($false,$true))
+                try {
+                    # O erro bruto do conversor pode expor argumentos do instalador.
+                    try { $plan = ConvertFrom-Json -InputObject $reader.ReadToEnd() -ErrorAction Stop }
+                    catch { throw ("WinForge.json ilegível ou truncado. " + $_.Exception.GetType().Name) }
+                } finally { $reader.Dispose() }
+            } finally { $inputFile.Dispose() }
+            Assert-QueuePlan $plan
+            $state = Join-Path $PSScriptRoot ("WinForge-" + $planId)
+            $guard = [IO.File]::Open("$state.lock",'OpenOrCreate','ReadWrite','None')
             Write-SetupLog "Plano $planId. Log em $log"
             Write-SetupLog "Resumo dos aplicativos por usuário, se configurado: $env:SystemRoot\Temp\WinForge_Apps_Summary*.log"
             $mutex = [Threading.Mutex]::new($false,'Local\WinForge-FirstSignIn-v1')
@@ -270,7 +385,6 @@ public static partial class Provision
                 Write-SetupLog 'Uma operação do primeiro acesso foi interrompida. Confira o resumo de aplicativos.'
             }
             if (-not $ownsMutex) { throw 'Primeiro acesso ocupado por 60 s. Execute novamente WinForge.ps1 após concluir a outra operação.' }
-            if ($plan.TimeoutMinutes -lt 1 -or $plan.TimeoutMinutes -gt 360) { throw 'Prazo inválido.' }
             foreach ($item in $plan.Jobs) {
                 $index++
                 $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -289,12 +403,6 @@ public static partial class Provision
                     Invoke-Installer (Join-Path $bin 'powercfg.exe') $flags
                     [IO.File]::WriteAllText($done,$planId)
                     continue
-                }
-                if ($item.File -notmatch '\A[0-9]{3,}\.(exe|msi|msix|bat|ps1)\z') { throw 'Nome inválido no manifesto.' }
-                $extension = [IO.Path]::GetExtension($item.File)
-                if (($item.Kind -eq 'directx' -and $extension -ne '.exe') -or
-                    ($item.Kind -ne 'directx' -and $extension -ne ('.' + $item.Kind))) {
-                    throw 'A extensão do arquivo diverge do tipo de instalador.'
                 }
                 $source = Join-Path $apps $item.File
                 Assert-LocalPath $source

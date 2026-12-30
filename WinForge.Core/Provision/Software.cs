@@ -161,18 +161,29 @@ public static partial class Provision
             Risk.Advanced, $"{path}\nSHA-256 {hash}\n{command} <arquivo> {args}".Trim()));
     }
 
-    private static bool BalancedQuotes(string args, bool batch)
+    // Somente para reconhecer opções isoladas. Os argumentos originais vão intactos para a fila.
+    private static string[] InstallerTokens(string name, string args, bool batch)
     {
+        var tokens = new List<string>();
+        var token = new StringBuilder();
         bool quoted = false;
         int backslashes = 0;
         foreach (char c in args)
         {
-            // O CRT interpreta uma aspa após um número ímpar de barras como literal.
-            // No cmd.exe, as barras não escapam aspas.
+            // As barras não escapam aspas em lotes. Para executáveis uma aspa
+            // após um número ímpar de barras é literal, não encerra o valor.
             if (c == '"' && (batch || backslashes % 2 == 0)) quoted = !quoted;
+            else if (!quoted && c == ' ')
+            {
+                if (token.Length != 0) tokens.Add(token.ToString());
+                token.Clear();
+            }
+            else token.Append(c);
             backslashes = c == '\\' ? backslashes + 1 : 0;
         }
-        return !quoted;
+        if (quoted) throw new ArgumentException($"Argumentos inválidos em {name}. Confira as aspas sem par.");
+        if (token.Length != 0) tokens.Add(token.ToString());
+        return tokens.ToArray();
     }
 
     private static int TimeoutMinutes(SetupOptions options)
@@ -184,10 +195,8 @@ public static partial class Provision
         throw new ArgumentException("O prazo de cada item deve ficar entre 1 e 360 minutos. Deixe em branco para usar 60.");
     }
 
-    private static void ValidateInstallerFlags(string name, string flags, bool msi, bool setupComplete)
+    private static void ValidateInstallerFlags(string name, string[] tokens, bool msi, bool setupComplete)
     {
-        // Trata também uma chave inteira entre aspas. Os argumentos originais são preservados na fila.
-        var tokens = flags.Replace("\"", "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         bool ContainsSwitch(string pattern) => tokens.Any(token => Regex.IsMatch(token, pattern,
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
         if (ContainsSwitch(@"\A(?:/|--?)(?:help|h|\?|forcerestart|promptrestart)\z") ||
@@ -222,13 +231,14 @@ public static partial class Provision
 
             bool batch = app.Source.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
             if (!Regex.IsMatch(app.Arguments, @"\A[\p{L}\p{N} _=+.:,()/\\""@\-]{0,2048}\z") ||
-                !BalancedQuotes(app.Arguments, batch) || (batch && app.Arguments.IndexOfAny(['(', ')']) >= 0))
+                (batch && app.Arguments.IndexOfAny(['(', ')']) >= 0))
                 throw new ArgumentException($"Argumentos inválidos em {app.Name}. Remova operadores de shell, variáveis, quebras de linha e aspas sem par.");
             if (app.Source.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) && (o.SetupComplete || app.Arguments.Length > 0))
                 throw new ArgumentException("Use o primeiro logon e deixe os argumentos vazios para MSIX.");
+            var tokens = InstallerTokens(app.Name, app.Arguments, batch);
             bool msi = app.Source.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
             if (known != null || msi || app.Source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                ValidateInstallerFlags(app.Name, app.Arguments, msi, o.SetupComplete);
+                ValidateInstallerFlags(app.Name, tokens, msi, o.SetupComplete);
         }
     }
 }
