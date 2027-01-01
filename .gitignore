@@ -4,7 +4,7 @@
 artifacts/
 /publish/
 .vs/
-/.idea/
+.idea/
 *.user
 *.suo
 *.iso
@@ -12,3 +12,10 @@ artifacts/
 *.esd
 autounattend.xml
 *.log
+
+# Local files
+*.iml
+.env
+.env.*
+!.env.example
+!.env.sample
